@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Backstreet">
+<meta name="theme-color" content="#00694a">
+<link rel="apple-touch-icon" href="icon.png">
+<title>Backstreet Nav</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* Look: an Australian green road-guide sign for the instruction banner, a calm white panel for controls. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#15181c);--ink:light-dark(#14171a,#eef1f4);--muted:light-dark(#5b6570,#9aa5b1);
+  --line:light-dark(#e2e6ea,#2a3037);--field:light-dark(#f4f6f8,#1e2328);--sign:#00694a;--accent:#f2b705;--err:#c0392b}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+#app{display:grid;grid-template-columns:380px 1fr;height:100%}
+#panel{overflow-y:auto;padding:max(20px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));border-right:1px solid var(--line);display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:24px;line-height:1.1;display:flex;align-items:center;gap:10px}
+h1 i{display:inline-block;width:28px;height:20px;background:var(--sign);border:2px solid #fff;outline:2px solid var(--sign);border-radius:4px}
+label.f{display:block;font-size:13px;color:var(--muted);font-weight:600}
+.row{display:flex;gap:8px;margin-top:4px;position:relative}
+input[type=text]{width:100%;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink)}
+input[type=text]:focus,button:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--ink);cursor:pointer}
+button.primary{background:var(--sign);border-color:var(--sign);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+.sugg{position:absolute;top:100%;left:0;right:0;z-index:2000;list-style:none;margin:4px 0 0;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.15)}
+.sugg li{padding:8px 10px;border-radius:8px;cursor:pointer;font-size:14px}
+.sugg li:hover,.sugg li:focus{background:var(--field);outline:none}
+fieldset{border:0;margin:0;padding:0}
+legend{font-size:13px;color:var(--muted);font-weight:600;margin-bottom:6px}
+.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.modes label{position:relative;display:block;text-align:center;font-size:13px;font-weight:600;padding:10px 4px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:var(--field)}
+.modes input{position:absolute;opacity:0}
+.modes input:checked+span{color:#fff}
+.modes label:has(input:checked){background:var(--sign);border-color:var(--sign);color:#fff}
+.modes label:has(input:focus-visible){outline:3px solid var(--accent)}
+.hint{font-size:13px;color:var(--muted);margin:0}
+#status{font-size:14px;min-height:1.5em;margin:0}
+#status.err{color:var(--err)}#status.ok{color:var(--sign)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.stats div{background:var(--field);border-radius:10px;padding:10px}
+.stats b{display:block;font-size:22px;line-height:1.1;white-space:nowrap}
+.stats span{font-size:12px;color:var(--muted)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.btns button{flex:1}
+#steps{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+#steps li{display:flex;justify-content:space-between;gap:12px;padding:10px 4px;border-bottom:1px solid var(--line);font-size:14px}
+#steps li em{font-style:normal;color:var(--muted);white-space:nowrap}
+#steps li.cur{background:color-mix(in srgb,var(--sign) 14%,transparent);font-weight:600}
+.foot{font-size:12px;color:var(--muted);margin-top:auto}
+.mapwrap{position:relative}
+#map{position:absolute;inset:0}
+#banner{position:absolute;z-index:1000;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;max-width:560px;margin:0 auto;background:var(--sign);color:#fff;border:3px solid #fff;outline:3px solid var(--sign);border-radius:12px;padding:12px 16px;box-shadow:0 8px 24px rgba(0,0,0,.3);display:none}
+body.navigating #banner{display:block}
+#bDist{font-size:34px;font-weight:700;line-height:1}
+#bText{font-size:20px;font-weight:600;line-height:1.2;margin-top:4px}
+#bRemain{font-size:13px;opacity:.85;margin-top:6px}
+a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none;font-weight:600;min-height:52px;border-radius:10px;background:#1a73e8;color:#fff;font-size:17px}
+a.btn:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+.check{display:flex;align-items:center;gap:8px;font-size:14px}
+@media(max-width:760px){#app{grid-template-columns:1fr;grid-template-rows:auto minmax(55vh,1fr);height:auto;min-height:100%}
+  #panel{border-right:0;border-bottom:1px solid var(--line)} .mapwrap{min-height:55vh}
+  body.navigating #panel{display:none} body.navigating #app{grid-template-rows:100vh}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="panel">
+    <h1><i></i>Backstreet Nav</h1>
+
+    <form id="routeForm" autocomplete="off">
+      <label class="f" for="from">From</label>
+      <div class="row">
+        <input type="text" id="from" placeholder="Start (blank = my location)">
+        <button type="button" id="locBtn" title="Use my current location">Me</button>
+        <ul class="sugg" id="fromList" hidden></ul>
+      </div>
+      <label class="f" for="to" style="margin-top:10px">To</label>
+      <div class="row">
+        <input type="text" id="to" placeholder="Destination, or tap the map">
+        <ul class="sugg" id="toList" hidden></ul>
+      </div>
+
+      <fieldset style="margin-top:14px">
+        <legend>Route style</legend>
+        <div class="modes">
+          <label><input type="radio" name="mode" value="shortest">Shortest</label>
+          <label><input type="radio" name="mode" value="prefer">Prefer back streets</label>
+          <label><input type="radio" name="mode" value="strict" checked>Back streets max</label>
+        </div>
+      </fieldset>
+      <p class="hint" id="modeHint" style="margin-top:6px"></p>
+
+      <fieldset style="margin-top:14px">
+        <legend>Rules</legend>
+        <label class="check"><input type="checkbox" id="rRight" checked> Avoid unprotected right turns</label>
+        <label class="check"><input type="checkbox" id="rCross" checked> Avoid crossing main roads without lights</label>
+        <label class="check"><input type="checkbox" id="rTurns"> Fewer turns</label>
+        <p class="hint" style="margin-top:4px">Always on: no U-turns (except at dead ends) and turn bans mapped in OpenStreetMap.</p>
+      </fieldset>
+
+      <button class="primary" id="goBtn" type="submit" style="width:100%;margin-top:12px">Find route</button>
+    </form>
+
+    <p id="status"></p>
+
+    <div>
+      <p class="hint" id="dataInfo"></p>
+      <div class="btns" style="margin-top:8px">
+        <button type="button" id="saveViewBtn">Save visible map area</button>
+        <button type="button" id="refreshBtn">Update street data</button>
+      </div>
+    </div>
+
+    <div class="stats" id="stats" hidden>
+      <div><b id="sDist">–</b><span>distance</span></div>
+      <div><b id="sTime">–</b><span>est. time</span></div>
+      <div><b id="sMain">–</b><span>on main roads</span></div>
+    </div>
+    <p class="hint" id="sTurns" hidden></p>
+
+    <div id="handoff" hidden>
+      <a class="btn" id="gmapsBtn" href="#" target="_blank" rel="noopener">Drive in Google Maps (CarPlay)</a>
+      <p class="hint" id="gmapsHint" style="margin-top:6px"></p>
+    </div>
+
+    <div class="btns">
+      <button id="startBtn" disabled>Start (GPS)</button>
+      <button id="simBtn" disabled>Simulate drive</button>
+      <button id="stopBtn" hidden>Stop</button>
+    </div>
+    <label class="check"><input type="checkbox" id="voice" checked> Spoken directions</label>
+
+    <ol id="steps"></ol>
+
+    <p class="foot">Street data &copy; OpenStreetMap contributors, map tiles &copy; Esri. Routes don't know about turn bans, roadworks or traffic, so always follow the signs.</p>
+  </aside>
+
+  <div class="mapwrap">
+    <div id="map"></div>
+    <div id="banner" role="status" aria-live="polite">
+      <div id="bDist"></div>
+      <div id="bText"></div>
+      <div id="bRemain"></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+
+<!-- ============ ROUTING ENGINE (no map or page code in here) ============ -->
+<script id="engine">
+const R_EARTH = 6371000, RAD = Math.PI / 180;
+
+// Distance in metres between two lat/lon points (haversine formula).
+function dist(lat1, lon1, lat2, lon2) {
+  const dLat = (lat2 - lat1) * RAD, dLon = (lon2 - lon1) * RAD;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * RAD) * Math.cos(lat2 * RAD) * Math.sin(dLon / 2) ** 2;
+  return 2 * R_EARTH * Math.asin(Math.sqrt(s));
+}
+
+// Compass bearing (0 = north, 90 = east) from point a to point b, each [lat, lon].
+function bearing(a, b) {
+  const y = Math.sin((b[1] - a[1]) * RAD) * Math.cos(b[0] * RAD);
+  const x = Math.cos(a[0] * RAD) * Math.sin(b[0] * RAD) - Math.sin(a[0] * RAD) * Math.cos(b[0] * RAD) * Math.cos((b[1] - a[1]) * RAD);
+  return (Math.atan2(y, x) / RAD + 360) % 360;
+}
+
+// How "expensive" each road type is per metre in each mode. 1 = normal.
+// Higher numbers make the router avoid that road unless it saves a lot of distance.
+const WEIGHTS = {
+  shortest: { motorway: 1, trunk: 1, primary: 1, secondary: 1, tertiary: 1, unclassified: 1, residential: 1, service: 1.5 },
+  prefer:   { motorway: 8, trunk: 5, primary: 3.5, secondary: 2.2, tertiary: 1.4, unclassified: 1.1, residential: 1, service: 1.5 },
+  strict:   { motorway: 200, trunk: 80, primary: 30, secondary: 12, tertiary: 4, unclassified: 1.2, residential: 1, service: 1.5 }
+};
+// Rough average speeds (km/h) used only for the time estimate.
+const SPEED = { motorway: 90, trunk: 70, primary: 50, secondary: 45, tertiary: 40, unclassified: 40, residential: 35, service: 15 };
+const MAIN_ROADS = new Set(['motorway', 'trunk', 'primary', 'secondary']);
+
+// Turn OpenStreetMap's many highway tags into the 8 classes above.
+function roadClass(hw) {
+  hw = (hw || '').replace('_link', '');
+  if (hw === 'living_street') return 'residential';
+  if (hw === 'road') return 'unclassified';
+  return hw in SPEED ? hw : 'unclassified';
+}
+
+// How busy each road class is: 0 lane, 1 local street, 2 tertiary (busy local), 3+ main roads.
+const RANK = { service: 0, residential: 1, unclassified: 1, tertiary: 2, secondary: 3, primary: 4, trunk: 5, motorway: 6 };
+
+// Build a graph (network of junctions and road segments) from OpenStreetMap JSON.
+// Every one-way piece of road between two points is an "edge". The router moves from
+// edge to edge, which lets it see each turn and charge for it.
+function buildGraph(data, bbox) {
+  const coords = new Map(), signalIds = new Set();
+  for (const el of data.elements) {
+    if (el.type !== 'node') continue;
+    if (el.lat === undefined) { signalIds.add(el.id); continue; } // id-only entries list traffic lights
+    coords.set(el.id, [el.lat, el.lon]);
+    if (el.tags && el.tags.highway === 'traffic_signals') signalIds.add(el.id);
+  }
+  const index = new Map(), osmOf = [], lat = [], lon = [], out = [], nbr = [], maxRank = [], ways = [];
+  const eFrom = [], eTo = [], eLen = [], eWay = [], eBear = [];
+  const nodeIndex = id => {
+    let i = index.get(id);
+    if (i === undefined) {
+      const c = coords.get(id);
+      if (!c) return -1;
+      i = lat.length; index.set(id, i); osmOf.push(id); lat.push(c[0]); lon.push(c[1]);
+      out.push([]); nbr.push([]); maxRank.push(0);
+    }
+    return i;
+  };
+  const addEdge = (a, b, d, w) => {
+    out[a].push(eFrom.length);
+    eFrom.push(a); eTo.push(b); eLen.push(d); eWay.push(w);
+    eBear.push(bearing([lat[a], lon[a]], [lat[b], lon[b]]));
+  };
+  for (const el of data.elements) {
+    if (el.type !== 'way' || !el.nodes) continue;
+    const t = el.tags || {};
+    const w = ways.length, cls = roadClass(t.highway);
+    const rb = t.junction === 'roundabout' || t.junction === 'circular';
+    ways.push({ osm: el.id, name: t.name || '', ref: t.ref || '', cls, rank: RANK[cls], rb });
+    // dir: 0 = two-way, 1 = one-way in drawing order, -1 = one-way against drawing order
+    let dir = 0;
+    const ow = t.oneway;
+    if (ow === 'yes' || ow === '1' || ow === 'true') dir = 1;
+    else if (ow === '-1' || ow === 'reverse') dir = -1;
+    else if (ow !== 'no' && (rb || t.highway === 'motorway' || t.highway === 'motorway_link')) dir = 1;
+    let prev = -1;
+    for (const nid of el.nodes) {
+      const i = nodeIndex(nid);
+      if (i < 0) { prev = -1; continue; }
+      maxRank[i] = Math.max(maxRank[i], RANK[cls]);
+      if (prev >= 0 && prev !== i) {
+        const d = dist(lat[prev], lon[prev], lat[i], lon[i]);
+        if (dir >= 0) addEdge(prev, i, d, w);
+        if (dir <= 0) addEdge(i, prev, d, w);
+        if (!nbr[prev].includes(i)) { nbr[prev].push(i); nbr[i].push(prev); }
+      }
+      prev = i;
+    }
+  }
+  const n = lat.length;
+  const deg = new Uint8Array(n), hasEdge = new Uint8Array(n);
+  for (let i = 0; i < n; i++) deg[i] = Math.min(255, nbr[i].length);
+  for (let e = 0; e < eFrom.length; e++) { hasEdge[eFrom[e]] = 1; hasEdge[eTo[e]] = 1; }
+
+  // Traffic lights are often mapped a few metres before the junction (on each approach),
+  // so count a junction as "has lights" if a signal is within 30 m along the roads.
+  const sig = new Uint8Array(n);
+  for (const id of signalIds) {
+    const s = index.get(id);
+    if (s === undefined) continue;
+    const stack = [[s, 0]], seen = new Set([s]);
+    while (stack.length) {
+      const [v, d] = stack.pop();
+      sig[v] = 1;
+      for (const u of nbr[v]) {
+        if (seen.has(u)) continue;
+        const nd = d + dist(lat[v], lon[v], lat[u], lon[u]);
+        if (nd <= 30) { seen.add(u); stack.push([u, nd]); }
+      }
+    }
+  }
+
+  // Turn bans from OpenStreetMap ("no right turn", "only straight on", ...).
+  // Key: fromWay|viaNode -> { no: Set(toWay), only: toWay }
+  const restr = new Map();
+  for (const el of data.elements) {
+    if (el.type !== 'relation' || !el.tags || el.tags.type !== 'restriction' || !el.members) continue;
+    const r = el.tags.restriction || el.tags['restriction:motorcar'];
+    if (!r || (el.tags.except || '').includes('motorcar')) continue;
+    const from = el.members.find(m => m.role === 'from' && m.type === 'way');
+    const via = el.members.find(m => m.role === 'via' && m.type === 'node');
+    const to = el.members.find(m => m.role === 'to' && m.type === 'way');
+    if (!from || !via || !to) continue; // "via a way" bans are rare; skipped
+    const v = index.get(via.ref);
+    if (v === undefined) continue;
+    const key = from.ref + '|' + v;
+    const entry = restr.get(key) || { no: new Set(), only: null };
+    if (r.startsWith('no_')) entry.no.add(to.ref);
+    else if (r.startsWith('only_')) entry.only = to.ref;
+    restr.set(key, entry);
+  }
+
+  return {
+    lat: Float64Array.from(lat), lon: Float64Array.from(lon), out, ways, deg, hasEdge, sig, restr, bbox,
+    maxRank: Uint8Array.from(maxRank),
+    eFrom: Int32Array.from(eFrom), eTo: Int32Array.from(eTo), eLen: Float64Array.from(eLen),
+    eWay: Int32Array.from(eWay), eBear: Float32Array.from(eBear)
+  };
+}
+
+// What kind of manoeuvre is going from edge e1 onto edge e2? (We drive on the left,
+// so a right turn is the one that crosses oncoming traffic.)
+function turnInfo(G, e1, e2) {
+  const v = G.eTo[e1];
+  if (G.eTo[e2] === G.eFrom[e1]) return { kind: 'uturn' };
+  if (G.deg[v] <= 2) return { kind: 'bend' }; // just a curve in the road, not a junction
+  const wi = G.ways[G.eWay[e1]], wo = G.ways[G.eWay[e2]];
+  const d = ((G.eBear[e2] - G.eBear[e1] + 540) % 360) - 180; // positive = right
+  return {
+    kind: d > 45 ? 'right' : d < -45 ? 'left' : 'straight',
+    rb: wi.rb || wo.rb,          // roundabouts have their own give-way rules
+    sig: !!G.sig[v],             // traffic lights at this junction
+    busy: G.maxRank[v] >= 2,     // a tertiary or bigger road meets here
+    minor: wi.rank < 2 && wo.rank < 2 // we come from and go to quiet streets
+  };
+}
+
+// Extra cost (in "weighted metres", same units as road cost) for each rule.
+const RULE_COST = { rightMain: 3000, rightMinor: 25, rightSignal: 40, crossMain: 2500, turn: 60, deadEndUturn: 100 };
+// Back-street modes make main roads cost up to 30x, so rule penalties must grow too,
+// or the router would rather take a dangerous turn than drive a few metres of main road.
+const RULE_SCALE = { shortest: 1, prefer: 4, strict: 15 };
+function turnCost(info, rules) {
+  if (info.kind === 'bend' || info.rb) return 0;
+  let c = 0;
+  if (rules.fewerTurns && info.kind !== 'straight') c += RULE_COST.turn;
+  if (rules.noUnprotectedRight && info.kind === 'right') {
+    if (info.sig) c += RULE_COST.rightSignal;          // lights, but maybe no green arrow
+    else c += info.busy ? RULE_COST.rightMain : RULE_COST.rightMinor;
+  }
+  if (rules.noUnsignalCross && info.kind === 'straight' && !info.sig && info.busy && info.minor) c += RULE_COST.crossMain;
+  return c;
+}
+
+// Is going from edge e1 onto edge e2 banned by a mapped turn restriction?
+function banned(G, e1, e2) {
+  const r = G.restr.get(G.ways[G.eWay[e1]].osm + '|' + G.eTo[e1]);
+  if (!r) return false;
+  const to = G.ways[G.eWay[e2]].osm;
+  return r.only != null ? to !== r.only : r.no.has(to);
+}
+
+// Closest junction/road point in the graph to a lat/lon.
+function nearestNode(G, la, lo) {
+  let best = -1, bd = Infinity;
+  const k = Math.cos(la * RAD);
+  for (let i = 0; i < G.lat.length; i++) {
+    if (!G.hasEdge[i]) continue;
+    const dy = G.lat[i] - la, dx = (G.lon[i] - lo) * k, d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+
+// Min-heap (priority queue): always hands back the node with the lowest score.
+class Heap {
+  constructor() { this.k = []; this.v = []; }
+  get size() { return this.k.length; }
+  push(key, val) {
+    const k = this.k, v = this.v;
+    let i = k.length; k.push(key); v.push(val);
+    while (i > 0) { const p = (i - 1) >> 1; if (k[p] <= key) break; k[i] = k[p]; v[i] = v[p]; i = p; }
+    k[i] = key; v[i] = val;
+  }
+  pop() {
+    const k = this.k, v = this.v, top = v[0];
+    const lk = k.pop(), lv = v.pop(), n = k.length;
+    if (n) {
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1; let m = i, mk = lk;
+        if (l < n && k[l] < mk) { m = l; mk = k[l]; }
+        if (r < n && k[r] < mk) { m = r; mk = k[r]; }
+        if (m === i) break;
+        k[i] = k[m]; v[i] = v[m]; i = m;
+      }
+      k[i] = lk; v[i] = lv;
+    }
+    return top;
+  }
+}
+
+// A* search: Dijkstra's algorithm plus a "straight-line distance to goal" hint so it
+// explores towards the destination first. It walks edge to edge, so every turn can be
+// priced by the rules above. All costs are at least the real distance, so the hint never
+// overestimates and the answer is still the true best route for the chosen settings.
+function astar(G, s, t, mode, rules = {}) {
+  const W = WEIGHTS[mode], m = G.eFrom.length, scale = RULE_SCALE[mode] || 1;
+  const g = new Float64Array(m).fill(Infinity), prev = new Int32Array(m).fill(-1), done = new Uint8Array(m);
+  const tl = G.lat[t], tn = G.lon[t];
+  const h = v => dist(G.lat[v], G.lon[v], tl, tn);
+  const ecost = e => G.eLen[e] * (W[G.ways[G.eWay[e]].cls] || 2);
+  const heap = new Heap();
+  for (const e of G.out[s]) { const c = ecost(e); if (c < g[e]) { g[e] = c; heap.push(c + h(G.eTo[e]), e); } }
+  let goal = -1;
+  while (heap.size) {
+    const e = heap.pop();
+    if (done[e]) continue;
+    done[e] = 1;
+    const v = G.eTo[e];
+    if (v === t) { goal = e; break; }
+    const outs = G.out[v];
+    for (const e2 of outs) {
+      if (done[e2]) continue;
+      let tc;
+      if (G.eTo[e2] === G.eFrom[e]) {           // U-turn: only allowed at a dead end
+        if (outs.length > 1) continue;
+        tc = RULE_COST.deadEndUturn;
+      } else {
+        if (banned(G, e, e2)) continue;
+        tc = turnCost(turnInfo(G, e, e2), rules) * scale;
+      }
+      const c = g[e] + tc + ecost(e2);
+      if (c < g[e2]) { g[e2] = c; prev[e2] = e; heap.push(c + h(G.eTo[e2]), e2); }
+    }
+  }
+  if (goal < 0) return null;
+  const edges = [];
+  for (let e = goal; e !== -1; e = prev[e]) edges.push(e);
+  edges.reverse();
+  const path = [G.eFrom[edges[0]], ...edges.map(e => G.eTo[e])];
+  const wayOf = [-1, ...edges.map(e => G.eWay[e])]; // wayOf[k] = the road used to reach path[k]
+  return { path, wayOf, edges };
+}
+
+// Index of the route point roughly `off` metres ahead (+) or behind (-) of point k.
+function idxAt(cum, k, off) {
+  const target = cum[k] + off;
+  let j = k;
+  if (off > 0) { while (j < cum.length - 1 && cum[j] < target) j++; }
+  else { while (j > 0 && cum[j] > target) j--; }
+  return j;
+}
+
+const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+function turnWords(delta) {
+  const a = Math.abs(delta), side = delta > 0 ? 'right' : 'left';
+  if (a < 25) return 'Continue onto';
+  if (a < 50) return `Keep ${side} onto`;
+  if (a < 130) return `Turn ${side} onto`;
+  if (a < 165) return `Turn sharp ${side} onto`;
+  return 'Make a U-turn onto';
+}
+
+// Turn a raw path into a route: line points, distances, estimates and turn-by-turn steps.
+function buildRoute(G, res) {
+  const { path, wayOf } = res;
+  const pts = path.map(i => [G.lat[i], G.lon[i]]);
+  const cum = [0];
+  let total = 0, mainLen = 0, secs = 0;
+  for (let k = 1; k < pts.length; k++) {
+    const d = dist(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1]);
+    const c = G.ways[wayOf[k]].cls;
+    total += d; cum.push(total);
+    if (MAIN_ROADS.has(c)) mainLen += d;
+    secs += d / (SPEED[c] / 3.6);
+  }
+  // Group consecutive segments on the same street. Short unnamed bits (< 60 m) are absorbed.
+  const groups = [];
+  for (let k = 1; k < pts.length; k++) {
+    const w = G.ways[wayOf[k]], key = w.name || w.ref || '', len = cum[k] - cum[k - 1];
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) { last.len += len; continue; }
+    groups.push({ key, start: k - 1, len, cls: w.cls, label: w.name || w.ref || (w.cls === 'service' ? 'a lane' : 'an unnamed road') });
+  }
+  const merged = [];
+  for (const g of groups) {
+    const last = merged[merged.length - 1];
+    if (last && ((g.key === '' && g.len < 60) || g.len < 15 || g.key === last.key)) last.len += g.len;
+    else merged.push({ ...g });
+  }
+  const steps = merged.map((g, i) => {
+    const b = g.start;
+    let text;
+    if (i === 0) {
+      const br = bearing(pts[0], pts[idxAt(cum, 0, 30)]);
+      text = `Head ${COMPASS[Math.round(br / 45) % 8]} on ${g.label}`;
+    } else {
+      const bin = bearing(pts[idxAt(cum, b, -20)], pts[b]);
+      const bout = bearing(pts[b], pts[idxAt(cum, b, 20)]);
+      const delta = ((bout - bin + 540) % 360) - 180; // -180..180, positive = right
+      text = `${turnWords(delta)} ${g.label}`;
+    }
+    return { text, idx: b, len: g.len, cls: g.cls };
+  });
+  steps.push({ text: 'Arrive at your destination', idx: pts.length - 1, len: 0 });
+  // Count the risky manoeuvres left on this route, so the panel can show them.
+  const turns = { rightMain: 0, rightMinor: 0, rightSignal: 0, crossMain: 0 };
+  for (let k = 1; k < (res.edges || []).length; k++) {
+    const ti = turnInfo(G, res.edges[k - 1], res.edges[k]);
+    if (ti.rb || ti.kind === 'bend') continue;
+    if (ti.kind === 'right') turns[ti.sig ? 'rightSignal' : ti.busy ? 'rightMain' : 'rightMinor']++;
+    if (ti.kind === 'straight' && !ti.sig && ti.busy && ti.minor) turns.crossMain++;
+  }
+  return { pts, cum, total, mainLen, secs, steps, turns };
+}
+
+// Where is a GPS fix relative to the route? Returns metres off-route and metres along it.
+function project(route, la, lo) {
+  const k = Math.cos(la * RAD);
+  let best = { d: Infinity, along: 0 };
+  for (let i = 1; i < route.pts.length; i++) {
+    const [y1, x1] = route.pts[i - 1], [y2, x2] = route.pts[i];
+    const ax = (x1 - lo) * k, ay = y1 - la, dx = (x2 - lo) * k - ax, dy = y2 - la - ay;
+    const L2 = dx * dx + dy * dy;
+    let t = L2 ? -(ax * dx + ay * dy) / L2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(ax + t * dx, ay + t * dy) * 111320;
+    if (d < best.d) best = { d, along: route.cum[i - 1] + t * (route.cum[i] - route.cum[i - 1]) };
+  }
+  return best;
+}
+
+// The lat/lon that is `along` metres from the start of the route (used by the simulator).
+function pointAt(route, along) {
+  const { pts, cum } = route;
+  let i = 1;
+  while (i < cum.length - 1 && cum[i] < along) i++;
+  const seg = cum[i] - cum[i - 1], t = seg ? Math.min(1, Math.max(0, (along - cum[i - 1]) / seg)) : 0;
+  return [pts[i - 1][0] + t * (pts[i][0] - pts[i - 1][0]), pts[i - 1][1] + t * (pts[i][1] - pts[i - 1][1])];
+}
+
+if (typeof module !== 'undefined') module.exports = { dist, bearing, buildGraph, nearestNode, astar, buildRoute, project, pointAt, turnInfo, WEIGHTS };
+</script>
+
+<!-- ============ PAGE: map, search, downloading data, navigation ============ -->
+<script>
+{
+const $ = id => document.getElementById(id);
+const tick = () => new Promise(r => setTimeout(r, 20));
+const statusEl = $('status');
+function setStatus(msg, kind = '') { statusEl.textContent = msg; statusEl.className = kind; }
+const fmt = m => m < 950 ? `${Math.max(0, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`;
+const fmtTime = s => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+const spokenDist = m => m < 950 ? `${Math.round(m / 50) * 50} metres` : `${(m / 1000).toFixed(1)} kilometres`;
+
+const MODE_HINTS = {
+  shortest: 'Fewest kilometres, whatever the road.',
+  prefer: 'Takes back streets unless the main road saves a lot of distance.',
+  strict: 'Back streets everywhere possible. Main roads only where there is no other way, like creek bridges.'
+};
+
+// ---------- Map ----------
+const map = L.map('map').setView([-37.76, 145.03], 12);
+// Esri's street map works even when this file is opened straight from disk (no web server needed).
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom: 19,
+  attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors'
+}).addTo(map);
+
+let fromPt = null, toPt = null, graph = null, route = null, nav = null;
+const layers = {};
+
+function dot(key, pt, color, tip) {
+  if (layers[key]) map.removeLayer(layers[key]);
+  if (!pt) return;
+  layers[key] = L.circleMarker([pt.lat, pt.lon], { radius: 8, weight: 3, color: '#fff', fillColor: color, fillOpacity: 1 }).addTo(map).bindTooltip(tip);
+}
+function setPoint(which, pt) {
+  if (which === 'from') { fromPt = pt; dot('from', pt, '#1d4ed8', 'Start'); }
+  else { toPt = pt; dot('to', pt, '#c2410c', 'Destination'); }
+  save();
+}
+
+// ---------- Saved settings (this browser only) ----------
+function save() {
+  try { localStorage.setItem('bsnav-v1', JSON.stringify({ fromPt, toPt, from: $('from').value, to: $('to').value, mode: currentMode(), rules: currentRules() })); } catch (e) {}
+}
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem('bsnav-v1') || 'null');
+    if (!s) return;
+    $('from').value = s.from || ''; $('to').value = s.to || '';
+    if (s.fromPt) setPoint('from', s.fromPt);
+    if (s.toPt) setPoint('to', s.toPt);
+    const r = document.querySelector(`input[name=mode][value="${s.mode}"]`);
+    if (r) r.checked = true;
+    if (s.rules) for (const [k, id] of Object.entries(RULE_BOXES)) if (k in s.rules) $(id).checked = !!s.rules[k];
+  } catch (e) {}
+}
+const currentMode = () => (document.querySelector('input[name=mode]:checked') || {}).value || 'strict';
+const RULE_BOXES = { noUnprotectedRight: 'rRight', noUnsignalCross: 'rCross', fewerTurns: 'rTurns' };
+const currentRules = () => Object.fromEntries(Object.entries(RULE_BOXES).map(([k, id]) => [k, $(id).checked]));
+
+// ---------- Address search (Photon, free OpenStreetMap geocoder) ----------
+async function geocode(q) {
+  const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=-37.81&lon=144.96&limit=6&lang=en&bbox=140.9,-39.3,150.1,-33.9`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`Address search failed (${r.status})`);
+  const j = await r.json();
+  return j.features.map(f => {
+    const p = f.properties, [lon, lat] = f.geometry.coordinates;
+    const street = [p.housenumber, p.street].filter(Boolean).join(' ');
+    const name = p.name && p.name !== p.street ? p.name : '';
+    const label = [name, street, p.city || p.district || p.locality, p.postcode].filter(Boolean).join(', ');
+    return { lat, lon, label: label || q };
+  });
+}
+function setupSearch(which) {
+  const inp = $(which), list = $(which + 'List');
+  let timer = null, seq = 0;
+  inp.addEventListener('input', () => {
+    if (which === 'from') fromPt = null; else toPt = null;
+    clearTimeout(timer);
+    const q = inp.value.trim();
+    if (q.length < 3) { list.hidden = true; return; }
+    timer = setTimeout(async () => {
+      const my = ++seq;
+      try {
+        const res = await geocode(q);
+        if (my !== seq) return;
+        list.innerHTML = '';
+        for (const r of res) {
+          const li = document.createElement('li');
+          li.textContent = r.label; li.tabIndex = 0;
+          const pick = () => { inp.value = r.label; setPoint(which, r); list.hidden = true; map.panTo([r.lat, r.lon]); };
+          li.addEventListener('mousedown', e => { e.preventDefault(); pick(); });
+          li.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); pick(); } });
+          list.appendChild(li);
+        }
+        list.hidden = !res.length;
+      } catch (e) { /* ignore errors while typing */ }
+    }, 350);
+  });
+  inp.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !list.hidden) { e.preventDefault(); list.firstChild?.focus(); } });
+  inp.addEventListener('blur', () => setTimeout(() => { if (!list.contains(document.activeElement)) list.hidden = true; }, 150));
+}
+async function ensurePoint(which) {
+  const pt = which === 'from' ? fromPt : toPt;
+  if (pt) return pt;
+  const q = $(which).value.trim();
+  if (!q && which === 'from') {
+    setStatus('Getting your location…');
+    const p = await getPosition();
+    const me = { lat: p.coords.latitude, lon: p.coords.longitude, label: 'My location' };
+    $('from').value = 'My location'; setPoint('from', me);
+    return me;
+  }
+  if (!q) throw new Error('Enter a destination, or tap the map.');
+  setStatus(`Looking up "${q}"…`);
+  const res = await geocode(q);
+  if (!res.length) throw new Error(`Couldn't find "${q}".`);
+  $(which).value = res[0].label; setPoint(which, res[0]);
+  return res[0];
+}
+
+// ---------- Location ----------
+function getPosition() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('This browser has no location access.'));
+    navigator.geolocation.getCurrentPosition(res,
+      e => rej(new Error(e.code === 1 ? 'Location permission was denied.' : "Couldn't get your location.")),
+      { enableHighAccuracy: true, timeout: 15000 });
+  });
+}
+$('locBtn').addEventListener('click', async () => {
+  setStatus('Getting your location…');
+  try {
+    const p = await getPosition();
+    $('from').value = 'My location';
+    setPoint('from', { lat: p.coords.latitude, lon: p.coords.longitude, label: 'My location' });
+    map.setView([p.coords.latitude, p.coords.longitude], 15);
+    setStatus('');
+  } catch (e) { setStatus(e.message, 'err'); }
+});
+map.on('click', e => {
+  if (nav) return;
+  $('to').value = 'Dropped pin';
+  setPoint('to', { lat: e.latlng.lat, lon: e.latlng.lng, label: 'Dropped pin' });
+});
+
+// ---------- Street data (Overpass API, free OpenStreetMap download) ----------
+// Lean request: drivable roads with their names/tags, bare coordinates for points,
+// the ids of traffic-light points, and mapped turn bans. Service lanes are skipped.
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+function overpassQuery(b) {
+  return `[out:json][timeout:180];
+way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|road)$"]["access"!~"^(private|no)$"]["motor_vehicle"!~"^(private|no)$"]["area"!="yes"](${b.s},${b.w},${b.n},${b.e})->.roads;
+node(w.roads)->.pts;
+rel(bw.roads)["type"="restriction"]->.bans;
+.roads out body qt;
+.pts out skel qt;
+node.pts[highway=traffic_signals];
+out ids qt;
+.bans out body qt;`;
+}
+async function fetchRoads(b) {
+  let lastErr;
+  // Try the main server up to 3 times (it often says "busy" for a moment), then the backup once.
+  const attempts = [OVERPASS[0], OVERPASS[0], OVERPASS[0], OVERPASS[1]];
+  for (let n = 0; n < attempts.length; n++) {
+    const url = attempts[n];
+    if (n > 0 && lastErr && lastErr.busy) {
+      for (let s = 8; s > 0; s--) { setStatus(`Street-data server is busy. Trying again in ${s} s…`); await new Promise(r => setTimeout(r, 1000)); }
+    }
+    const t0 = performance.now();
+    const secs = () => Math.round((performance.now() - t0) / 1000);
+    const timer = setInterval(() => setStatus(`Waiting for the street-data server… ${secs()} s. Only the first trip in an area is slow.`), 1000);
+    try {
+      setStatus('Asking the street-data server…');
+      const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(overpassQuery(b)), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+      clearInterval(timer);
+      if (!r.ok) throw Object.assign(new Error(`The street-data server is busy (${r.status}). Try again in a minute.`), { busy: [429, 502, 503, 504].includes(r.status) });
+      const reader = r.body.getReader(), chunks = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value); got += value.length;
+        setStatus(`Downloading street data… ${(got / 1048576).toFixed(1)} MB`);
+      }
+      const all = new Uint8Array(got);
+      let o = 0;
+      for (const c of chunks) { all.set(c, o); o += c.length; }
+      setStatus('Reading street data…'); await tick();
+      const data = JSON.parse(new TextDecoder().decode(all));
+      if (!data.elements || !data.elements.some(e => e.type === 'way')) throw Object.assign(new Error('The street-data server sent back no roads. Try again in a minute.'), { busy: true });
+      console.log(`Street data: ${secs()} s, ${(got / 1048576).toFixed(1)} MB from ${url}`);
+      return data;
+    } catch (e) { lastErr = e; }
+    finally { clearInterval(timer); }
+  }
+  throw lastErr;
+}
+const inside = (b, p, m = 0.004) => p.lat > b.s + m && p.lat < b.n - m && p.lon > b.w + m && p.lon < b.e - m;
+function makeBbox(a, b) {
+  // Generous margin (about 2 km) so nearby trips can reuse the same saved area.
+  const s = Math.min(a.lat, b.lat), n = Math.max(a.lat, b.lat), w = Math.min(a.lon, b.lon), e = Math.max(a.lon, b.lon);
+  const pl = Math.max(0.02, (n - s) * 0.15), po = Math.max(0.025, (e - w) * 0.15);
+  return { s: s - pl, n: n + pl, w: w - po, e: e + po };
+}
+
+// ---------- Saved street data (IndexedDB: a database inside your browser, on this Mac) ----------
+let idbConn = null;
+function idb() {
+  if (idbConn) return Promise.resolve(idbConn);
+  return new Promise((res, rej) => {
+    const rq = indexedDB.open('bsnav', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('areas');
+    rq.onsuccess = () => { idbConn = rq.result; res(idbConn); };
+    rq.onerror = () => rej(rq.error);
+  });
+}
+function idbDo(mode, fn) {
+  return idb().then(db => new Promise((res, rej) => {
+    const tx = db.transaction('areas', mode), rq = fn(tx.objectStore('areas'));
+    tx.oncomplete = () => res(rq && rq.result);
+    tx.onerror = tx.onabort = () => rej(tx.error);
+  }));
+}
+const MAX_AREAS = 4;
+const areaList = () => { try { return JSON.parse(localStorage.getItem('bsnav-areas') || '[]'); } catch (e) { return []; } };
+const setAreaList = l => { try { localStorage.setItem('bsnav-areas', JSON.stringify(l)); } catch (e) {} };
+async function saveArea(G) {
+  const id = 'a' + Date.now();
+  try {
+    await idbDo('readwrite', st => st.put(G, id));
+    const list = areaList();
+    list.push({ id, bbox: G.bbox, savedAt: G.savedAt });
+    while (list.length > MAX_AREAS) { const old = list.shift(); await idbDo('readwrite', st => st.delete(old.id)).catch(() => {}); }
+    setAreaList(list);
+  } catch (e) { console.warn('Could not save street data', e); }
+  showDataInfo();
+}
+async function loadAreaFor(a, b) {
+  const list = areaList().filter(x => inside(x.bbox, a) && inside(x.bbox, b)).sort((x, y) => y.savedAt - x.savedAt);
+  for (const x of list) {
+    try { const G = await idbDo('readonly', st => st.get(x.id)); if (G && G.eFrom) return G; } catch (e) {}
+  }
+  return null;
+}
+function showDataInfo() {
+  const list = areaList();
+  if (!list.length) { $('dataInfo').textContent = 'No street data saved yet. The first route in an area takes 30–60 s to download, then trips inside it are quick.'; return; }
+  const newest = Math.max(...list.map(x => x.savedAt));
+  const days = Math.floor((Date.now() - newest) / 86400000);
+  $('dataInfo').textContent = `${list.length} area${list.length > 1 ? 's' : ''} saved on this computer, newest from ${new Date(newest).toLocaleDateString('en-AU')}. `
+    + (days > 30 ? 'That is over a month old, so consider updating.' : 'Trips inside a saved area start in a second or two.');
+}
+async function downloadArea(bb) {
+  if (dist(bb.s, bb.w, bb.n, bb.e) > 60000) throw new Error('That area is too big. Keep it under about 40 km across.');
+  const data = await fetchRoads(bb);
+  setStatus('Building the road network…'); await tick();
+  const G = buildGraph(data, bb);
+  G.savedAt = Date.now();
+  setStatus('Saving street data on this computer…'); await tick();
+  await saveArea(G);
+  graph = G;
+  return G;
+}
+async function getGraph(a, b) {
+  if (graph && inside(graph.bbox, a) && inside(graph.bbox, b)) return graph;
+  setStatus('Loading saved street data…'); await tick();
+  const G = await loadAreaFor(a, b);
+  if (G) { graph = G; return G; }
+  return downloadArea(makeBbox(a, b));
+}
+
+async function computeRoute(a, b, mode) {
+  await getGraph(a, b);
+  setStatus('Calculating route…'); await tick();
+  const s = nearestNode(graph, a.lat, a.lon), t = nearestNode(graph, b.lat, b.lon);
+  if (s < 0 || t < 0) throw new Error('No roads found near those points.');
+  if (s === t) throw new Error('Start and destination are on the same spot.');
+  const res = astar(graph, s, t, mode, currentRules());
+  if (!res) throw new Error('No drivable route found between those points.');
+  return buildRoute(graph, res);
+}
+
+// ---------- Showing a route ----------
+function drawRoute(r, fit = true) {
+  if (layers.line) { map.removeLayer(layers.line); map.removeLayer(layers.casing); }
+  layers.casing = L.polyline(r.pts, { color: '#fff', weight: 10, opacity: .95 }).addTo(map);
+  layers.line = L.polyline(r.pts, { color: '#00694a', weight: 6 }).addTo(map);
+  if (fit) map.fitBounds(layers.line.getBounds(), { padding: [40, 40] });
+}
+// ---------- Hand the route to Google Maps (which runs on CarPlay) ----------
+// Google Maps picks its own roads between points, so we pin our route with up to 9
+// waypoints, placed mid-street on back streets (where Google is most likely to differ).
+function pickWaypoints(r, max = 9) {
+  const total = r.total;
+  if (total < 800) return [];
+  const want = Math.min(max, Math.max(1, Math.round(total / 1500)));
+  const cands = r.steps.filter(s => s.len >= 80 && s.cls).map(s => ({ along: r.cum[s.idx] + s.len / 2, minor: !MAIN_ROADS.has(s.cls), len: s.len }));
+  const lo = 300, hi = total - 300, bin = (hi - lo) / want, out = [];
+  for (let i = 0; i < want; i++) {
+    const a = lo + i * bin, b = a + bin;
+    const pick = cands.filter(c => c.along >= a && c.along < b).sort((x, y) => (y.minor - x.minor) || (y.len - x.len))[0];
+    out.push(pointAt(r, pick ? pick.along : (a + b) / 2));
+  }
+  return out;
+}
+function googleMapsUrl(r) {
+  const f = p => `${p[0].toFixed(6)},${p[1].toFixed(6)}`;
+  const wps = pickWaypoints(r);
+  const u = new URL('https://www.google.com/maps/dir/');
+  u.searchParams.set('api', '1');
+  // Leave the start out when it's "My location" so Google starts navigating straight away.
+  if (!fromPt || fromPt.label !== 'My location') u.searchParams.set('origin', f(r.pts[0]));
+  u.searchParams.set('destination', toPt ? f([toPt.lat, toPt.lon]) : f(r.pts[r.pts.length - 1]));
+  if (wps.length) u.searchParams.set('waypoints', wps.map(f).join('|'));
+  u.searchParams.set('travelmode', 'driving');
+  u.searchParams.set('dir_action', 'navigate');
+  return { url: u.toString(), n: wps.length };
+}
+
+function renderRoute(r) {
+  const gm = googleMapsUrl(r);
+  $('handoff').hidden = false;
+  $('gmapsBtn').href = gm.url;
+  $('gmapsHint').textContent = gm.n
+    ? `Pins your route with ${gm.n} waypoint${gm.n > 1 ? 's' : ''}. Google treats them as stops: if it says you've reached one, keep driving. Between waypoints Google picks its own roads, so it may not match exactly.`
+    : 'Short trip, so no waypoints needed.';
+  $('stats').hidden = false;
+  $('sDist').textContent = fmt(r.total);
+  $('sTime').textContent = fmtTime(r.secs);
+  $('sMain').textContent = `${Math.round(100 * r.mainLen / r.total)}%`;
+  const T = r.turns, plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  $('sTurns').hidden = false;
+  $('sTurns').textContent = `Right turns: ${T.rightMain} unprotected at main roads, ${T.rightMinor} on quiet streets, ${T.rightSignal} at traffic lights. `
+    + `${plural(T.crossMain, 'main-road crossing')} without lights.`;
+  const ol = $('steps');
+  ol.innerHTML = '';
+  r.steps.forEach((s, i) => {
+    const li = document.createElement('li');
+    const t = document.createElement('span'); t.textContent = s.text;
+    const d = document.createElement('em'); d.textContent = s.len ? fmt(s.len) : '';
+    li.append(t, d);
+    li.addEventListener('click', () => map.setView(r.pts[s.idx], 17));
+    ol.appendChild(li);
+  });
+  $('startBtn').disabled = $('simBtn').disabled = false;
+}
+
+$('routeForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  stopNav();
+  const btn = $('goBtn');
+  btn.disabled = true;
+  try {
+    const a = await ensurePoint('from'), b = await ensurePoint('to');
+    const t0 = performance.now();
+    route = await computeRoute(a, b, currentMode());
+    drawRoute(route); renderRoute(route);
+    setStatus(`Route found in ${((performance.now() - t0) / 1000).toFixed(1)} s.`, 'ok');
+    save();
+  } catch (err) {
+    console.error(err);
+    setStatus(err.message || String(err), 'err');
+  } finally { btn.disabled = false; }
+});
+document.querySelectorAll('input[name=mode], #rRight, #rCross, #rTurns').forEach(r => r.addEventListener('change', () => {
+  $('modeHint').textContent = MODE_HINTS[currentMode()];
+  save();
+  if (route && fromPt && toPt && !nav) $('routeForm').requestSubmit(); // street data is cached, so this is quick
+}));
+
+// ---------- Navigation ----------
+function speakOnce(key, text) {
+  if (!nav || nav.spoken.has(key)) return;
+  nav.spoken.add(key);
+  if (!$('voice').checked || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'en-AU';
+  speechSynthesis.speak(u);
+}
+function banner(dist, text, remain) { $('bDist').textContent = dist; $('bText').textContent = text; $('bRemain').textContent = remain || ''; }
+function markStep(i) {
+  const items = $('steps').children;
+  for (let k = 0; k < items.length; k++) items[k].classList.toggle('cur', k === i);
+  if (items[i] && nav && nav.cur !== i) { items[i].scrollIntoView({ block: 'nearest' }); nav.cur = i; }
+}
+
+function onPosition(la, lo) {
+  if (!route || !nav) return;
+  if (!layers.me) layers.me = L.circleMarker([la, lo], { radius: 9, weight: 3, color: '#fff', fillColor: '#1d4ed8', fillOpacity: 1 }).addTo(map);
+  else layers.me.setLatLng([la, lo]);
+  map.setView([la, lo], Math.max(map.getZoom(), 16), { animate: false });
+
+  const p = project(route, la, lo);
+  if (p.d > 50) { if (++nav.off >= 3 && !nav.rerouting) reroute(la, lo); return; }
+  nav.off = 0;
+
+  const remain = route.total - p.along;
+  if (remain < 25) {
+    banner('', 'You have arrived', '');
+    speakOnce('arrive', 'You have arrived');
+    stopNav(true);
+    return;
+  }
+  let i = route.steps.findIndex(s => route.cum[s.idx] > p.along + 8);
+  if (i < 0) i = route.steps.length - 1;
+  const st = route.steps[i], toGo = route.cum[st.idx] - p.along;
+  banner(fmt(toGo), st.text, `${fmt(remain)} to go`);
+  markStep(i);
+  if (toGo <= 320 && toGo > 120) speakOnce(i + 'far', `In ${spokenDist(toGo)}, ${st.text}`);
+  if (toGo <= 45) speakOnce(i + 'now', st.text);
+}
+
+async function reroute(la, lo) {
+  nav.rerouting = true;
+  banner('', 'Rerouting…', '');
+  if ($('voice').checked && 'speechSynthesis' in window) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance('Rerouting'), { lang: 'en-AU' }));
+  try {
+    route = await computeRoute({ lat: la, lon: lo }, toPt, currentMode());
+    drawRoute(route, false); renderRoute(route);
+    if (nav) { nav.spoken.clear(); nav.off = 0; }
+    setStatus('Rerouted.', 'ok');
+  } catch (e) { setStatus(e.message, 'err'); }
+  finally { if (nav) nav.rerouting = false; }
+}
+
+const SIM_SPEED = 50 / 3.6 * 4; // 50 km/h shown at 4x speed, in metres per second
+function startNav(sim) {
+  stopNav();
+  nav = { off: 0, spoken: new Set(), rerouting: false, cur: -1 };
+  document.body.classList.add('navigating');
+  $('startBtn').hidden = $('simBtn').hidden = true; $('stopBtn').hidden = false;
+  banner('', route.steps[0].text, `${fmt(route.total)} to go`);
+  speakOnce('start', route.steps[0].text);
+  try { navigator.wakeLock?.request('screen').then(l => { if (nav) nav.lock = l; }).catch(() => {}); } catch (e) {}
+  setTimeout(() => map.invalidateSize(), 50);
+  if (sim) {
+    let along = 0;
+    nav.timer = setInterval(() => {
+      along = Math.min(route.total, along + SIM_SPEED * 0.5);
+      const [la, lo] = pointAt(route, along);
+      onPosition(la, lo);
+    }, 500);
+  } else {
+    if (!navigator.geolocation) { setStatus('This browser has no location access.', 'err'); return; }
+    nav.watch = navigator.geolocation.watchPosition(
+      p => onPosition(p.coords.latitude, p.coords.longitude),
+      e => setStatus(`Location error: ${e.message}`, 'err'),
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+  }
+}
+function stopNav(arrived) {
+  if (!nav) return;
+  clearInterval(nav.timer);
+  if (nav.watch != null) navigator.geolocation.clearWatch(nav.watch);
+  try { nav.lock?.release(); } catch (e) {}
+  nav = null;
+  $('startBtn').hidden = $('simBtn').hidden = false; $('stopBtn').hidden = true;
+  if (!arrived) { document.body.classList.remove('navigating'); if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+  else setTimeout(() => document.body.classList.remove('navigating'), 4000);
+  setTimeout(() => map.invalidateSize(), 50);
+}
+$('startBtn').addEventListener('click', () => route && startNav(false));
+$('simBtn').addEventListener('click', () => route && startNav(true));
+$('stopBtn').addEventListener('click', () => stopNav());
+
+let busy = false;
+async function dataJob(fn) {
+  if (busy) return;
+  busy = true; $('saveViewBtn').disabled = $('refreshBtn').disabled = $('goBtn').disabled = true;
+  try { await fn(); } catch (e) { console.error(e); setStatus(e.message || String(e), 'err'); }
+  finally { busy = false; $('saveViewBtn').disabled = $('refreshBtn').disabled = $('goBtn').disabled = false; }
+}
+$('saveViewBtn').addEventListener('click', () => dataJob(async () => {
+  const B = map.getBounds();
+  const bb = { s: B.getSouth(), n: B.getNorth(), w: B.getWest(), e: B.getEast() };
+  if (dist(bb.s, bb.w, bb.n, bb.e) > 40000) throw new Error('Zoom in a bit first: the visible area can be at most about 40 km corner to corner.');
+  await downloadArea(bb);
+  setStatus('Saved. Routes inside this area are now quick.', 'ok');
+}));
+$('refreshBtn').addEventListener('click', () => dataJob(async () => {
+  if (!fromPt || !toPt) throw new Error('Pick a start and destination first. This re-downloads the area around that trip.');
+  await downloadArea(makeBbox(fromPt, toPt));
+  setStatus('Street data updated.', 'ok');
+  if (route) $('routeForm').requestSubmit();
+}));
+
+setupSearch('from'); setupSearch('to');
+showDataInfo();
+load();
+$('modeHint').textContent = MODE_HINTS[currentMode()];
+}
+</script>
+</body>
+</html>
