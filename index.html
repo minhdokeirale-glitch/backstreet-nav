@@ -878,6 +878,7 @@ function renderRoute(r) {
 $('routeForm').addEventListener('submit', async e => {
   e.preventDefault();
   stopNav();
+  $('fromList').hidden = $('toList').hidden = true;
   const btn = $('goBtn');
   btn.disabled = true;
   try {
