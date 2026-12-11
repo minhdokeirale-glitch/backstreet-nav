@@ -1670,5 +1670,22 @@ load();
 $('modeHint').textContent = MODE_HINTS[currentMode()];
 }
 </script>
+<script>
+// Self-update: if the site has a newer version than this (possibly cached) copy, reload once.
+(() => {
+  const BUILD = 'build-20261211202532';
+  if (location.protocol !== 'https:') return;
+  const check = () => fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.ok ? r.text() : '').then(h => {
+      const m = h.match(/const BUILD = '([^']+)'/);
+      if (m && m[1] !== BUILD && sessionStorage.getItem('bsnav-reloaded') !== m[1]) {
+        sessionStorage.setItem('bsnav-reloaded', m[1]);
+        location.replace(location.pathname + '?v=' + m[1]);
+      }
+    }).catch(() => {});
+  check();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.body.classList.contains('navigating')) check(); });
+})();
+</script>
 </body>
 </html>
