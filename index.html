@@ -974,17 +974,25 @@ const currentRules = () => Object.fromEntries(Object.entries(RULE_BOXES).map(([k
 
 // ---------- Address search (Photon, free OpenStreetMap geocoder) ----------
 async function geocode(q) {
-  const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=-37.81&lon=144.96&limit=6&lang=en&bbox=140.9,-39.3,150.1,-33.9`;
+  const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=-37.81&lon=144.96&limit=12&lang=en&bbox=140.9,-39.3,150.1,-33.9`;
   const r = await fetch(url);
   if (!r.ok) throw new Error(`Address search failed (${r.status})`);
   const j = await r.json();
-  return j.features.map(f => {
+  // Suburb: Photon puts it in "district" ("city" is just "Melbourne" for the whole metro area).
+  const STATE = { Victoria: 'VIC', 'New South Wales': 'NSW', 'South Australia': 'SA', Tasmania: 'TAS', 'Australian Capital Territory': 'ACT' };
+  const seen = new Set(), out = [];
+  for (const f of j.features) {
     const p = f.properties, [lon, lat] = f.geometry.coordinates;
     const street = [p.housenumber, p.street].filter(Boolean).join(' ');
     const name = p.name && p.name !== p.street ? p.name : '';
-    const label = [name, street, p.city || p.district || p.locality, p.postcode].filter(Boolean).join(', ');
-    return { lat, lon, label: label || q };
-  });
+    const suburb = p.district || p.locality || p.city || '';
+    const area = [suburb, STATE[p.state] || '', p.postcode].filter(Boolean).join(' ');
+    const label = [name, street, area].filter(Boolean).join(', ') || q;
+    if (seen.has(label)) continue; // same address mapped more than once
+    seen.add(label); out.push({ lat, lon, label });
+    if (out.length === 6) break;
+  }
+  return out;
 }
 const readyToRoute = () => !!toPt; // a typed start without a pick is looked up on submit
 function setupSearch(which) {
@@ -1791,7 +1799,7 @@ $('modeHint').textContent = MODE_HINTS[currentMode()];
 <script>
 // Self-update: if the site has a newer version than this (possibly cached) copy, reload once.
 (() => {
-  const BUILD = 'build-20261211231656';
+  const BUILD = 'build-20261211232329';
   if (location.protocol !== 'https:') return;
   const check = () => fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' })
     .then(r => r.ok ? r.text() : '').then(h => {
