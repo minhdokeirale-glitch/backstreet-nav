@@ -24,6 +24,7 @@ final class LocationService: NSObject {
     private var pts: [CLLocationCoordinate2D] = []
     private var cum: [Double] = []          // distance along the route at each point, in metres
     private var steps: [(text: String, idx: Int)] = []
+    private var cams: [(along: Double, average: Bool)] = [] // speed cameras on the route
     private var total = 0.0
     private var spoken = Set<String>()      // which announcements were already made
     private var offCount = 0
@@ -104,6 +105,7 @@ final class LocationService: NSObject {
             return (t, i)
         }
         total = b["total"] as? Double ?? (c.last ?? 0)
+        cams = (b["cams"] as? [[Double]] ?? []).compactMap { $0.count >= 2 ? ($0[0], $0[1] > 0.5) : nil }
         voiceOn = b["voice"] as? Bool ?? true
         let reroute = b["reroute"] as? Bool ?? false
         spoken.removeAll()
@@ -147,6 +149,14 @@ final class LocationService: NSObject {
         }
         offCount = 0
         spoken.remove("off")
+
+        // Speed camera ahead: warn once, about 300 m before it.
+        if let cam = cams.first(where: { $0.along > along - 5 }) {
+            let toCam = cam.along - along
+            if toCam <= 300 && toCam > 60 {
+                speak(cam.average ? "Average speed camera ahead" : "Speed camera ahead", key: "cam\(Int(cam.along))")
+            }
+        }
 
         let remain = total - along
         if remain < 25 {

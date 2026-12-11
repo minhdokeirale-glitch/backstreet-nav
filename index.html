@@ -142,6 +142,15 @@ body.navigating #recenterBtn.show{display:flex}
 .eta span{font-size:14px;color:var(--muted)}
 #recenterBtn{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);bottom:100px;gap:6px;align-items:center;height:44px;padding:0 18px;border-radius:999px;border:0;background:var(--card);color:var(--blue-ink);font-weight:500;box-shadow:var(--shadow);cursor:pointer}
 
+/* Speed cameras and speed limit sign */
+.cam-ic{filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
+#camChip{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 112px);display:none;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--red);color:#fff;font-weight:500;font-size:14px;box-shadow:var(--shadow)}
+#camChip svg{width:18px;height:18px}
+body.navigating #camChip.show{display:flex}
+#limit{position:fixed;z-index:1100;left:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);width:60px;height:60px;border-radius:50%;background:#fff;border:6px solid #d32f2f;display:none;place-items:center;font:700 24px/1 Roboto,Arial,sans-serif;color:#111;box-shadow:var(--shadow)}
+#limit.def{opacity:.8;border-style:dashed}
+body.navigating #limit.show{display:grid}
+
 /* Phone layout: search card on top, route card as a bottom sheet */
 @media (max-width:760px){
   #ui{top:0;left:0;right:0;width:auto;max-height:none;padding:max(8px,env(safe-area-inset-top)) 8px 0;gap:8px}
@@ -193,6 +202,10 @@ body.navigating #recenterBtn.show{display:flex}
       <label class="sw"><span>Avoid crossing main roads without lights</span><input type="checkbox" id="rCross" checked></label>
       <label class="sw"><span>Fewer turns</span><input type="checkbox" id="rTurns"></label>
       <label class="sw"><span>Spoken directions</span><input type="checkbox" id="voice" checked></label>
+      <h3 style="margin-top:14px">Speed cameras</h3>
+      <label class="sw"><span>Show speed cameras on the map</span><input type="checkbox" id="rCams" checked></label>
+      <label class="sw"><span>Warn me about cameras on my route</span><input type="checkbox" id="rCamWarn" checked></label>
+      <p class="hint" id="camInfo">Fixed cameras from the Victorian Government's official list. Mobile cameras can't be shown.</p>
       <p class="hint">Always on: no U-turns (except at dead ends) and turn bans mapped in OpenStreetMap.</p>
       <h3 style="margin-top:14px">Street data</h3>
       <p class="hint" id="dataInfo"></p>
@@ -221,7 +234,7 @@ body.navigating #recenterBtn.show{display:flex}
     <div class="more">
       <p class="hint" id="gmapsHint"></p>
       <ol id="steps"></ol>
-      <p class="foot">Street data &copy; OpenStreetMap contributors. Routes don't know about roadworks, traffic or green arrows, so always follow the signs.</p>
+      <p class="foot">Street data and speed limits &copy; OpenStreetMap contributors. Speed cameras: Victorian Government, Cameras Save Lives (CC BY 4.0). Routes don't know about roadworks, traffic or green arrows, and mapped speed limits can be out of date, so always follow the signs.</p>
     </div>
   </section>
 </div>
@@ -234,6 +247,8 @@ body.navigating #recenterBtn.show{display:flex}
   <div id="bIcon"></div>
   <div><div id="bDist"></div><div id="bText"></div></div>
 </div>
+<div id="camChip" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="10" rx="2" fill="#fff"/><rect x="9" y="5.5" width="6" height="3" rx="1" fill="#fff"/><circle cx="12" cy="13" r="2.8" fill="#d93025"/></svg><span id="camTxt"></span></div>
+<div id="limit" title="Speed limit"></div>
 <button type="button" id="recenterBtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>Re-centre</button>
 <div id="navbar">
   <button type="button" class="round" id="stopBtn" title="Exit navigation" aria-label="Exit navigation"><svg class="i" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
@@ -270,6 +285,33 @@ const WEIGHTS = {
 // Rough average speeds (km/h) used only for the time estimate.
 const SPEED = { motorway: 90, trunk: 70, primary: 50, secondary: 45, tertiary: 40, unclassified: 40, residential: 35, service: 15 };
 const MAIN_ROADS = new Set(['motorway', 'trunk', 'primary', 'secondary']);
+const GRAPH_VERSION = 2; // 2 = roads carry speed limits
+
+// Speed limit from OSM's maxspeed tag, in km/h (0 = not mapped).
+// "AU:urban" / "AU:rural" are Australia's default limits (50 and 100 km/h).
+function parseMaxspeed(v) {
+  if (!v) return 0;
+  if (/^AU:urban/i.test(v)) return 50;
+  if (/^AU:rural/i.test(v)) return 100;
+  const m = String(v).match(/^\s*(\d+)/);
+  if (!m) return 0;
+  let n = +m[1];
+  if (/mph/i.test(v)) n = Math.round(n * 1.609);
+  return n >= 5 && n <= 130 ? n : 0;
+}
+// Typical driving speed on a road: a share of its limit (traffic lights, turns, traffic),
+// or a guess from the road type when no limit is mapped. Capped at 90 so the
+// "fastest" weights (90 / speed) stay >= 1 and A* stays exact.
+function roadSpeed(w) {
+  if (w.max) return Math.min(90, w.max * (w.max <= 60 ? 0.7 : 0.85));
+  return SPEED[w.cls] || 35;
+}
+// The limit to show while driving: the mapped one, or Victoria's 50 km/h built-up default on local streets.
+function shownLimit(w) {
+  if (w.max) return { v: w.max, def: false };
+  if (w.cls === 'residential' || w.cls === 'unclassified' || w.cls === 'service') return { v: 50, def: true };
+  return null;
+}
 
 // Turn OpenStreetMap's many highway tags into the 8 classes above.
 function roadClass(hw) {
@@ -315,7 +357,7 @@ function buildGraph(data, bbox) {
     const t = el.tags || {};
     const w = ways.length, cls = roadClass(t.highway);
     const rb = t.junction === 'roundabout' || t.junction === 'circular';
-    ways.push({ osm: el.id, name: t.name || '', ref: t.ref || '', cls, rank: RANK[cls], rb });
+    ways.push({ osm: el.id, name: t.name || '', ref: t.ref || '', cls, rank: RANK[cls], rb, max: parseMaxspeed(t.maxspeed) });
     // dir: 0 = two-way, 1 = one-way in drawing order, -1 = one-way against drawing order
     let dir = 0;
     const ow = t.oneway;
@@ -380,7 +422,7 @@ function buildGraph(data, bbox) {
   }
 
   return {
-    lat: Float64Array.from(lat), lon: Float64Array.from(lon), out, ways, deg, hasEdge, sig, restr, bbox,
+    version: GRAPH_VERSION, lat: Float64Array.from(lat), lon: Float64Array.from(lon), out, ways, deg, hasEdge, sig, restr, bbox,
     maxRank: Uint8Array.from(maxRank),
     eFrom: Int32Array.from(eFrom), eTo: Int32Array.from(eTo), eLen: Float64Array.from(eLen),
     eWay: Int32Array.from(eWay), eBear: Float32Array.from(eBear)
@@ -479,7 +521,10 @@ function astar(G, s, t, mode, rules = {}) {
   const g = new Float64Array(m).fill(Infinity), prev = new Int32Array(m).fill(-1), done = new Uint8Array(m);
   const tl = G.lat[t], tn = G.lon[t];
   const h = v => dist(G.lat[v], G.lon[v], tl, tn);
-  const ecost = e => G.eLen[e] * (W[G.ways[G.eWay[e]].cls] || 2);
+  // "fastest" (our guess at Google's choice) uses each road's own speed; other modes use road-type weights.
+  const ecost = mode === 'fastest'
+    ? e => { const w = G.ways[G.eWay[e]]; return G.eLen[e] * (w.fw ?? (w.fw = 90 / roadSpeed(w))); }
+    : e => G.eLen[e] * (W[G.ways[G.eWay[e]].cls] || 2);
   const heap = new Heap();
   for (const e of G.out[s]) { const c = ecost(e); if (c < g[e]) { g[e] = c; heap.push(c + h(G.eTo[e]), e); } }
   let goal = -1;
@@ -543,7 +588,7 @@ function buildRoute(G, res) {
     const c = G.ways[wayOf[k]].cls;
     total += d; cum.push(total);
     if (MAIN_ROADS.has(c)) mainLen += d;
-    secs += d / (SPEED[c] / 3.6);
+    secs += d / (roadSpeed(G.ways[wayOf[k]]) / 3.6);
   }
   // Group consecutive segments on the same street. Short unnamed bits (< 60 m) are absorbed.
   const groups = [];
@@ -587,7 +632,10 @@ function buildRoute(G, res) {
     if (ti.kind === 'right' && !ti.sig && ti.ontoBusier) turns.rightOnto++;
     if (ti.kind === 'straight' && !ti.sig && ti.busy && ti.minor) turns.crossMain++;
   }
-  return { pts, cum, total, mainLen, secs, steps, turns };
+  // Speed limit for each stretch of the route (limits[k] covers point k-1 to k).
+  const limits = [null];
+  for (let k = 1; k < pts.length; k++) limits.push(shownLimit(G.ways[wayOf[k]]));
+  return { pts, cum, total, mainLen, secs, steps, turns, limits };
 }
 
 // Where is a GPS fix relative to the route? Returns metres off-route and metres along it.
@@ -744,7 +792,8 @@ const isPhone = () => matchMedia('(max-width:760px)').matches;
 const NATIVE = window.webkit?.messageHandlers?.backstreet;
 const toNative = msg => { try { NATIVE?.postMessage(msg); } catch (e) {} };
 const navPayload = (reroute = false) => ({ type: 'navStart', reroute, voice: $('voice').checked, total: route.total,
-  pts: route.pts, cum: route.cum, steps: route.steps.map(s => ({ text: s.text, idx: s.idx })) });
+  pts: route.pts, cum: route.cum, steps: route.steps.map(s => ({ text: s.text, idx: s.idx })),
+  cams: $('rCamWarn').checked ? (route.cams || []).map(c => [c.along, c.t === 'P' ? 1 : 0]) : [] });
 
 const MODE_HINTS = {
   shortest: 'Shortest: fewest kilometres, whatever the road.',
@@ -799,7 +848,7 @@ function setPoint(which, pt) {
 
 // ---------- Saved settings (this browser only) ----------
 function save() {
-  try { localStorage.setItem('bsnav-v1', JSON.stringify({ fromPt, toPt, from: $('from').value, to: $('to').value, mode: currentMode(), rules: currentRules(), voice: $('voice').checked })); } catch (e) {}
+  try { localStorage.setItem('bsnav-v1', JSON.stringify({ fromPt, toPt, from: $('from').value, to: $('to').value, mode: currentMode(), rules: currentRules(), voice: $('voice').checked, cams: $('rCams').checked, camWarn: $('rCamWarn').checked })); } catch (e) {}
 }
 function load() {
   try {
@@ -812,6 +861,8 @@ function load() {
     if (r) r.checked = true;
     if (s.rules) for (const [k, id] of Object.entries(RULE_BOXES)) if (k in s.rules) $(id).checked = !!s.rules[k];
     if ('voice' in s) $('voice').checked = !!s.voice;
+    if ('cams' in s) $('rCams').checked = !!s.cams;
+    if ('camWarn' in s) $('rCamWarn').checked = !!s.camWarn;
   } catch (e) {}
 }
 const currentMode = () => (document.querySelector('input[name=mode]:checked') || {}).value || 'strict';
@@ -924,6 +975,43 @@ map.on('dragstart', () => {
   if (nav) { nav.follow = false; $('recenterBtn').classList.add('show'); }
 });
 
+// ---------- Speed cameras (Victorian Government list, bundled as cameras.json) ----------
+let cameras = [];
+const camLayer = L.layerGroup();
+const CAM_LABEL = { I: 'Intersection camera (speed and red light)', H: 'Highway speed camera', F: 'Freeway speed camera', P: 'Point-to-point (average speed) camera' };
+const camIcon = t => L.divIcon({ className: 'cam-ic', iconSize: [22, 22], iconAnchor: [11, 11],
+  html: `<svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="12" r="11" fill="${t === 'P' ? '#7b1fa2' : '#d93025'}" stroke="#fff" stroke-width="2"/><rect x="6" y="9" width="12" height="7.5" rx="1.5" fill="#fff"/><rect x="9.5" y="7" width="5" height="2.5" rx=".8" fill="#fff"/><circle cx="12" cy="12.7" r="2.1" fill="${t === 'P' ? '#7b1fa2' : '#d93025'}"/></svg>` });
+function updateCamLayer() {
+  const want = $('rCams').checked && map.getZoom() >= 11 && cameras.length;
+  if (want && !map.hasLayer(camLayer)) camLayer.addTo(map);
+  if (!want && map.hasLayer(camLayer)) map.removeLayer(camLayer);
+}
+fetch('cameras.json').then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j => {
+  cameras = (j.cameras || []).filter(c => Number.isFinite(c[0]) && Number.isFinite(c[1]));
+  for (const [la, lo, t] of cameras) L.marker([la, lo], { icon: camIcon(t), keyboard: false }).bindTooltip(CAM_LABEL[t] || 'Speed camera').addTo(camLayer);
+  $('camInfo').textContent = `${cameras.length} fixed cameras from the Victorian Government's official list (as at ${new Date(j.fetched).toLocaleDateString('en-AU')}). Mobile cameras can't be shown.`;
+  updateCamLayer();
+  if (route) { route.cams = camerasOnRoute(route); renderRoute(route); }
+}).catch(() => { $('camInfo').textContent = "Couldn't load the speed camera list."; });
+map.on('zoomend', updateCamLayer);
+$('rCams').addEventListener('change', () => { save(); updateCamLayer(); });
+$('rCamWarn').addEventListener('change', save);
+
+// Cameras within 30 m of the route, in driving order, with their distance along it.
+function camerasOnRoute(r) {
+  if (!cameras.length) return [];
+  let s = 90, n = -90, w = 180, e = -180;
+  for (const [la, lo] of r.pts) { s = Math.min(s, la); n = Math.max(n, la); w = Math.min(w, lo); e = Math.max(e, lo); }
+  const out = [];
+  for (const [la, lo, t] of cameras) {
+    if (la < s - 0.001 || la > n + 0.001 || lo < w - 0.001 || lo > e + 0.001) continue;
+    const p = project(r, la, lo);
+    if (p.d <= 30) out.push({ along: p.along, t });
+  }
+  out.sort((a, b) => a.along - b.along);
+  return out.filter((c, i) => i === 0 || c.along - out[i - 1].along > 60); // one warning per camera site
+}
+
 // Swap start and destination ("My location" can only be a start, so it swaps to blank).
 $('swapBtn').addEventListener('click', () => {
   const fv = $('from').value, tv = $('to').value, fp = fromPt, tp = toPt;
@@ -1035,7 +1123,7 @@ async function saveArea(G) {
 async function loadAreaFor(a, b) {
   const list = areaList().filter(x => inside(x.bbox, a) && inside(x.bbox, b)).sort((x, y) => y.savedAt - x.savedAt);
   for (const x of list) {
-    try { const G = await idbDo('readonly', st => st.get(x.id)); if (G && G.eFrom) return G; } catch (e) {}
+    try { const G = await idbDo('readonly', st => st.get(x.id)); if (G && G.eFrom && G.version === GRAPH_VERSION) return G; } catch (e) {}
   }
   return null;
 }
@@ -1059,7 +1147,7 @@ async function downloadArea(bb) {
   return G;
 }
 async function getGraph(a, b) {
-  if (graph && inside(graph.bbox, a) && inside(graph.bbox, b)) return graph;
+  if (graph && graph.version === GRAPH_VERSION && inside(graph.bbox, a) && inside(graph.bbox, b)) return graph;
   setStatus('Loading saved street data…'); await tick();
   const G = await loadAreaFor(a, b);
   if (G) { graph = G; return G; }
@@ -1078,6 +1166,7 @@ async function computeRoute(a, b, mode) {
   const wp = optimiseWaypoints(graph, res, route);
   route.waypoints = wp.idx.map(i => [graph.lat[res.path[i]], graph.lon[res.path[i]]]);
   route.coverage = wp.coverage;
+  route.cams = camerasOnRoute(route);
   return route;
 }
 
@@ -1126,6 +1215,7 @@ function renderRoute(r) {
   const T = r.turns, tags = [];
   tags.push([T.rightOnto === 0 ? 'good' : 'warn', T.rightOnto === 0 ? 'No right turns onto main roads without lights' : `${T.rightOnto} right turn${T.rightOnto > 1 ? 's' : ''} onto main roads without lights`]);
   if (T.crossMain) tags.push(['warn', `${T.crossMain} main-road crossing${T.crossMain > 1 ? 's' : ''} without lights`]);
+  if (r.cams?.length) tags.push(['', `${r.cams.length} speed camera${r.cams.length > 1 ? 's' : ''} on route`]);
   $('sTurns').innerHTML = '';
   for (const [k, txt] of tags) $('sTurns').append(Object.assign(document.createElement('span'), { className: `tag ${k}`, textContent: txt }));
 
@@ -1212,6 +1302,19 @@ function etaBar(remain) {
   $('nTime').textContent = fmtTime(secs);
   $('nInfo').textContent = `${fmt(remain)} · arrive ${at}`;
 }
+function showLimit(along) {
+  // limits[k] covers route points k-1..k: find the stretch we're on.
+  const c = route.cum;
+  let lo = 1, hi = c.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (c[mid] < along) lo = mid + 1; else hi = mid; }
+  const L = route.limits?.[lo];
+  $('limit').classList.toggle('show', !!L);
+  if (L) {
+    $('limit').textContent = L.v;
+    $('limit').classList.toggle('def', L.def);
+    $('limit').title = L.def ? 'Speed limit not mapped here: Victoria\'s 50 km/h built-up default' : 'Mapped speed limit';
+  }
+}
 function markStep(i) {
   const items = $('steps').children;
   for (let k = 0; k < items.length; k++) items[k].classList.toggle('cur', k === i);
@@ -1241,6 +1344,13 @@ function onPosition(la, lo) {
   const st = route.steps[i], toGo = route.cum[st.idx] - p.along;
   banner(fmt(toGo), st.text);
   markStep(i);
+  showLimit(p.along);
+  // Speed camera ahead: chip from 500 m, spoken warning at about 300 m.
+  const cam = $('rCamWarn').checked ? route.cams?.find(c => c.along > p.along - 5) : null;
+  const camGo = cam ? cam.along - p.along : Infinity;
+  $('camChip').classList.toggle('show', camGo <= 500);
+  if (camGo <= 500) $('camTxt').textContent = camGo < 40 ? 'Speed camera' : `${cam.t === 'P' ? 'Average speed camera' : 'Speed camera'} in ${fmt(camGo)}`;
+  if (camGo <= 300 && camGo > 60) speakOnce('cam' + Math.round(cam.along), cam.t === 'P' ? 'Average speed camera ahead' : 'Speed camera ahead');
   if (toGo <= 320 && toGo > 120) speakOnce(i + 'far', `In ${spokenDist(toGo)}, ${st.text}`);
   if (toGo <= 45) speakOnce(i + 'now', st.text);
 }
@@ -1292,7 +1402,7 @@ function stopNav(arrived) {
   try { nav.lock?.release(); } catch (e) {}
   if (nav.native) toNative({ type: 'navStop' });
   nav = null;
-  const done = () => { document.body.classList.remove('navigating'); if (route) drawRoute(route); };
+  const done = () => { document.body.classList.remove('navigating'); $('camChip').classList.remove('show'); $('limit').classList.remove('show'); if (route) drawRoute(route); };
   if (!arrived) { done(); if ('speechSynthesis' in window) speechSynthesis.cancel(); }
   else setTimeout(done, 4000);
 }
