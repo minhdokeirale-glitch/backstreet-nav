@@ -176,7 +176,13 @@ body.has-route #goBtn{display:none}
 body.navigating #ui,body.navigating #fab,body.navigating .leaflet-control-zoom{display:none}
 body.navigating #banner,body.navigating #navbar{display:flex}
 body.navigating #recenterBtn.show{display:flex}
-#banner{position:fixed;z-index:1100;top:calc(env(safe-area-inset-top,0px) + 10px);left:10px;right:10px;max-width:520px;margin:0 auto;gap:14px;align-items:center;padding:14px 18px 14px 14px;background:var(--bluestone);color:#fff;border-radius:22px;box-shadow:var(--sh2)}
+#banner{position:fixed;z-index:1100;top:calc(env(safe-area-inset-top,0px) + 10px);left:10px;right:10px;max-width:520px;margin:0 auto;flex-direction:column;padding:14px 18px 14px 14px;background:var(--bluestone);color:#fff;border-radius:22px;box-shadow:var(--sh2)}
+.bmain{display:flex;gap:14px;align-items:center}
+#bNext{list-style:none;margin:12px -4px 0 0;padding:10px 0 0;border-top:1px solid rgba(255,255,255,.14);display:flex;flex-direction:column;gap:7px}
+#bNext li{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;color:rgba(255,255,255,.86)}
+#bNext li svg{width:22px;height:22px;fill:#5CC4AE;flex:none;margin-left:19px}
+#bNext li b{font:700 17px/1 var(--nums);color:#fff;min-width:58px}
+#bNext li span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #bIcon{width:60px;height:60px;border-radius:16px;background:var(--teal);display:grid;place-items:center;flex:none}
 #bIcon svg{width:40px;height:40px;fill:#fff}
 #bDist{font:700 36px/1 var(--nums);letter-spacing:-.01em}
@@ -190,7 +196,7 @@ body.navigating #recenterBtn.show{display:flex}
 #recenterBtn{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);bottom:calc(var(--navH,110px) + 14px);gap:6px;align-items:center;height:44px;padding:0 18px;border-radius:999px;border:0;background:var(--raise);color:var(--teal-ink);font-weight:700;box-shadow:var(--sh1)}
 
 /* Cameras and speed limit sign (Australian style: white plate, red ring) */
-#camChip{white-space:nowrap;position:fixed;z-index:1100;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 112px);display:none;align-items:center;gap:8px;padding:7px 14px 7px 8px;border-radius:999px;background:var(--red);color:#fff;font-weight:700;font-size:14.5px;box-shadow:var(--sh1)}
+#camChip{white-space:nowrap;position:fixed;z-index:1100;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + var(--bannerH,100px) + 20px);display:none;align-items:center;gap:8px;padding:7px 14px 7px 8px;border-radius:999px;background:var(--red);color:#fff;font-weight:700;font-size:14.5px;box-shadow:var(--sh1)}
 #camChip svg{width:22px;height:22px}
 body.navigating #camChip.show{display:flex}
 #limit{position:fixed;z-index:1100;left:14px;bottom:calc(var(--navH,110px) + 14px);width:62px;height:78px;border-radius:8px;background:#fff;border:2px solid #111;outline:2px solid #fff;display:none;place-items:center;box-shadow:var(--sh1);font:700 25px/1 var(--nums);letter-spacing:-.02em;color:#111}
@@ -335,9 +341,9 @@ body.navigating.view3d .leaflet-control-attribution{display:none}
   <button type="button" class="round" id="locBtn" title="Show my location" aria-label="Show my location"><svg class="i" viewBox="0 0 24 24"><path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg></button>
 </div>
 
-<div id="banner" role="status" aria-live="polite">
-  <div id="bIcon"></div>
-  <div><div id="bDist"></div><div id="bText"></div></div>
+<div id="banner">
+  <div class="bmain" role="status" aria-live="polite"><div id="bIcon"></div><div><div id="bDist"></div><div id="bText"></div></div></div>
+  <ol id="bNext" aria-label="Turns after that" hidden></ol>
 </div>
 <div id="camChip" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#fff"/><rect x="6" y="9" width="12" height="7.5" rx="1.5" fill="#C8352B"/><rect x="9.5" y="7" width="5" height="2.5" rx=".8" fill="#C8352B"/><circle cx="12" cy="12.7" r="2.1" fill="#fff"/></svg><span id="camTxt"></span></div>
 <div id="limit" title="Speed limit"></div>
@@ -1496,7 +1502,21 @@ function speakOnce(key, text) {
   u.lang = 'en-AU';
   speechSynthesis.speak(u);
 }
-function banner(distTxt, text) { $('bDist').textContent = distTxt; $('bText').textContent = text; $('bIcon').innerHTML = turnIcon(text); }
+function banner(distTxt, text) { $('bDist').textContent = distTxt; $('bText').textContent = text; $('bIcon').innerHTML = turnIcon(text); $('bNext').hidden = true; }
+// The two turns after the next one, with their distance from where you are now.
+function showNext(i, along) {
+  const ol = $('bNext'); ol.innerHTML = '';
+  for (const st of route.steps.slice(i + 1, i + 3)) {
+    const li = document.createElement('li');
+    const short = st.text.replace(/^.*? (onto|on|at) /, ''); // just the street name; the arrow shows the turn
+    li.innerHTML = turnIcon(st.text) + '<b></b><span></span>';
+    li.querySelector('b').textContent = fmt(Math.max(0, route.cum[st.idx] - along));
+    li.querySelector('span').textContent = /^arrive/i.test(st.text) ? 'Arrive' : short || st.text;
+    ol.append(li);
+  }
+  ol.hidden = !ol.children.length;
+}
+new ResizeObserver(() => document.documentElement.style.setProperty('--bannerH', $('banner').offsetHeight + 'px')).observe($('banner'));
 function etaBar(remain) {
   const secs = route.secs * remain / route.total;
   const at = new Date(Date.now() + secs * 1000).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
@@ -1648,6 +1668,7 @@ function onPosition(la, lo) {
   if (i < 0) i = route.steps.length - 1;
   const st = route.steps[i], toGo = route.cum[st.idx] - p.along;
   banner(fmt(toGo), st.text);
+  showNext(i, p.along);
   markStep(i);
   showLimit(p.along);
   // Speed camera ahead: chip from 500 m, spoken warning at about 300 m.
@@ -1692,6 +1713,7 @@ function startNav(sim) {
   document.body.classList.add('navigating');
   $('recenterBtn').classList.remove('show');
   banner(fmt(route.steps[1] ? route.cum[route.steps[1].idx] : route.total), route.steps[0].text);
+  showNext(0, 0);
   etaBar(route.total);
   speakOnce('start', route.steps[0].text);
   try { navigator.wakeLock?.request('screen').then(l => { if (nav) nav.lock = l; }).catch(() => {}); } catch (e) {}
@@ -1799,7 +1821,7 @@ $('modeHint').textContent = MODE_HINTS[currentMode()];
 <script>
 // Self-update: if the site has a newer version than this (possibly cached) copy, reload once.
 (() => {
-  const BUILD = 'build-20261211232329';
+  const BUILD = 'build-20261211233428';
   if (location.protocol !== 'https:') return;
   const check = () => fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' })
     .then(r => r.ok ? r.text() : '').then(h => {
