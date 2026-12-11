@@ -190,11 +190,11 @@ body.navigating #recenterBtn.show{display:flex}
 #recenterBtn{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);bottom:calc(var(--navH,110px) + 14px);gap:6px;align-items:center;height:44px;padding:0 18px;border-radius:999px;border:0;background:var(--raise);color:var(--teal-ink);font-weight:700;box-shadow:var(--sh1)}
 
 /* Cameras and speed limit sign (Australian style: white plate, red ring) */
-#camChip{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 112px);display:none;align-items:center;gap:8px;padding:7px 14px 7px 8px;border-radius:999px;background:var(--red);color:#fff;font-weight:700;font-size:14.5px;box-shadow:var(--sh1)}
+#camChip{white-space:nowrap;position:fixed;z-index:1100;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 112px);display:none;align-items:center;gap:8px;padding:7px 14px 7px 8px;border-radius:999px;background:var(--red);color:#fff;font-weight:700;font-size:14.5px;box-shadow:var(--sh1)}
 #camChip svg{width:22px;height:22px}
 body.navigating #camChip.show{display:flex}
-#limit{position:fixed;z-index:1100;left:14px;bottom:calc(var(--navH,110px) + 14px);width:58px;height:70px;border-radius:9px;background:#fff;border:1.5px solid #1B2423;display:none;place-items:center;box-shadow:var(--sh1);font:700 23px/1 var(--nums);color:#111}
-#limit::before{content:"";position:absolute;inset:6px 4px;border:5px solid #D3271C;border-radius:50%}
+#limit{position:fixed;z-index:1100;left:14px;bottom:calc(var(--navH,110px) + 14px);width:62px;height:78px;border-radius:8px;background:#fff;border:2px solid #111;outline:2px solid #fff;display:none;place-items:center;box-shadow:var(--sh1);font:700 25px/1 var(--nums);letter-spacing:-.02em;color:#111}
+#limit::before{content:"";position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border:5.5px solid #D3271C;border-radius:50%;box-sizing:border-box}
 #limit.def{opacity:.75}
 body.navigating #limit.show{display:grid}
 
@@ -230,12 +230,23 @@ body.navigating.simulating #simbar{display:flex}
   .opthead h2{margin:0;font-size:22px;font-weight:700}
 }
 @media (min-width:761px){#navbar{left:50%;right:auto;width:520px;transform:translateX(-50%);bottom:16px;border-radius:24px;padding-bottom:16px;box-shadow:var(--sh2)}#limit{bottom:30px;left:24px}}
+/* 3D driving view */
+#map3d{position:fixed;inset:0;z-index:500;display:none;background:light-dark(#E6EAE8,#151B1C)}
+body.navigating.view3d #map3d{display:block}
+#car{width:84px;height:84px;pointer-events:none}
+#car svg{width:84px;height:84px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.45))}
+.cam3d{width:30px;height:30px;border-radius:50%;background:#C8352B;border:3px solid #fff;display:grid;place-items:center;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+.cam3d svg{width:16px;height:16px}
+#viewBtn{width:auto;padding:0 14px;font:700 16px var(--nums);box-shadow:none;background:var(--field)}
+.maplibregl-ctrl-attrib{font-size:10px}
+body.navigating.view3d .leaflet-control-attribution{display:none}
 @keyframes up{from{transform:translateY(24px);opacity:0}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <div id="map"></div>
+<div id="map3d"></div>
 
 <div id="ui">
   <section id="top" class="card">
@@ -342,6 +353,7 @@ body.navigating.simulating #simbar{display:flex}
   </div>
   <div class="navrow">
     <div class="eta"><b id="nTime"></b><span id="nInfo"></span></div>
+    <button type="button" class="round" id="viewBtn" title="Switch between 3D and 2D" aria-label="Switch between 3D and 2D">2D</button>
     <button type="button" class="round" id="stopBtn" title="Exit navigation" aria-label="Exit navigation"><svg class="i" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>Exit</button>
   </div>
 </div>
@@ -1502,12 +1514,116 @@ function markStep(i) {
   if (nav) nav.cur = i;
 }
 
+// ---------- 3D driving view (MapLibre + OpenFreeMap, both free, no key) ----------
+// The camera sits low behind the car and turns with the road, buildings are drawn in 3D,
+// and the route ahead shortens as you drive it. Falls back to the 2D map if 3D can't load.
+const D3 = {
+  map: null, ready: null, on: false, bearing: null, cams: [],
+  want() { try { return localStorage.getItem('bsnav-3d') !== '0'; } catch (e) { return true; } },
+  night() { return matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.theme !== 'light'; },
+  load() {
+    if (this.ready) return this.ready;
+    const js = 'https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js';
+    this.ready = new Promise((res, rej) => {
+      if (window.maplibregl) return res();
+      const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: js.replace(/\.js$/, '.css') });
+      const sc = Object.assign(document.createElement('script'), { src: js, onload: res, onerror: () => rej(new Error('3D map engine did not load')) });
+      document.head.append(css, sc);
+    }).then(() => new Promise((res, rej) => {
+      if (!maplibregl.supported?.({ failIfMajorPerformanceCaveat: false }) && maplibregl.supported) throw new Error('No WebGL');
+      const style = `https://tiles.openfreemap.org/styles/${this.night() ? 'dark' : 'liberty'}`;
+      const m = new maplibregl.Map({ container: 'map3d', style, center: [145, -37.8], zoom: 17, pitch: 65, maxPitch: 75,
+        attributionControl: { compact: true }, pixelRatio: Math.min(devicePixelRatio || 1, 2), antialias: true, fadeDuration: 0 });
+      const t = setTimeout(() => rej(new Error('3D map timed out')), 15000);
+      m.on('error', e => { if (!m.isStyleLoaded()) { clearTimeout(t); rej(e.error || new Error('3D map failed')); } });
+      m.on('load', () => { clearTimeout(t); this.map = m; this.dress(); res(m); });
+      m.on('dragstart', () => { if (nav) { nav.follow = false; $('recenterBtn').classList.add('show'); } });
+    })).catch(e => { this.ready = null; throw e; });
+    return this.ready;
+  },
+  // Driver-friendly look: 3D buildings, no shop and café icons, route under the street names.
+  dress() {
+    const m = this.map, night = this.night(), layers = m.getStyle().layers;
+    for (const l of layers) if (/^poi|housenumber/.test(l.id)) m.setLayoutProperty(l.id, 'visibility', 'none');
+    const bc = night ? '#2C3637' : '#DDE2E0';
+    const ext = layers.find(l => l.type === 'fill-extrusion');
+    if (ext) { m.setPaintProperty(ext.id, 'fill-extrusion-color', bc); m.setPaintProperty(ext.id, 'fill-extrusion-opacity', .92); }
+    else if (m.getSource('openmaptiles')) m.addLayer({ id: 'b3d', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 14,
+      paint: { 'fill-extrusion-color': bc, 'fill-extrusion-opacity': .92, 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0] } });
+    try { m.setSky({ 'sky-color': night ? '#0E1416' : '#BFD8E6', 'horizon-color': night ? '#1E2A2C' : '#EEF3F1', 'fog-color': night ? '#151B1C' : '#E6EAE8',
+      'sky-horizon-blend': .6, 'horizon-fog-blend': .7, 'fog-ground-blend': .4, 'atmosphere-blend': 0 }); } catch (e) {}
+    const below = layers.find(l => l.type === 'symbol')?.id;
+    m.addSource('route', { type: 'geojson', data: { type: 'LineString', coordinates: [] } });
+    const w = k => ['interpolate', ['exponential', 2], ['zoom'], 14, 4 * k, 18, 26 * k, 20, 90 * k];
+    m.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#0A5A4E', 'line-width': w(1.35) } }, below);
+    m.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#19B39A', 'line-width': w(1) } }, below);
+    const el = document.createElement('div'); el.id = 'car';
+    el.innerHTML = '<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="#fff" fill-opacity=".22"/><path d="M28 8 44 46 28 38 12 46z" fill="#fff"/><path d="M28 13 40 42 28 35.5 16 42z" fill="#1E6FE0"/></svg>';
+    this.car = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat([145, -37.8]).addTo(m);
+  },
+  async start() {
+    if (!this.want()) return this.show(false);
+    try {
+      await this.load();
+      if (!nav) return;
+      this.show(true); this.map.resize(); this.setRoute(route, 0); this.bearing = null;
+      const [la, lo] = pointAt(route, 0); this.update(la, lo, 0, 0, true);
+    } catch (e) { this.show(false); setStatus('3D view unavailable here, showing the 2D map.', 'ok'); }
+  },
+  show(on) { this.on = on; document.body.classList.toggle('view3d', on); $('viewBtn').textContent = on ? '2D' : '3D'; },
+  setRoute(r, along = 0) {
+    if (!this.map || !r) return;
+    for (const c of this.cams) c.remove();
+    this.cams = (r.cams || []).map(c => {
+      const el = document.createElement('div'); el.className = 'cam3d';
+      el.innerHTML = '<svg viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="10" rx="2" fill="#fff"/><rect x="9" y="5.5" width="6" height="3" rx="1" fill="#fff"/><circle cx="12" cy="13" r="2.6" fill="#C8352B"/></svg>';
+      const [la, lo] = pointAt(r, c.along);
+      return new maplibregl.Marker({ element: el, pitchAlignment: 'viewport' }).setLngLat([lo, la]).addTo(this.map);
+    });
+    this.trim(r, along);
+  },
+  // Only draw the part of the route still ahead.
+  trim(r, along) {
+    const src = this.map?.getSource('route'); if (!src) return;
+    let i = 1; while (i < r.cum.length - 1 && r.cum[i] < along) i++;
+    const [la, lo] = pointAt(r, along);
+    src.setData({ type: 'LineString', coordinates: [[lo, la], ...r.pts.slice(i).map(p => [p[1], p[0]])] });
+  },
+  heading(r, along) {
+    const [a1, o1] = pointAt(r, along), [a2, o2] = pointAt(r, Math.min(r.total, along + 30));
+    const y = (o2 - o1) * Math.cos(a1 * Math.PI / 180), x = a2 - a1;
+    return (x || y) ? (Math.atan2(y, x) * 180 / Math.PI + 360) % 360 : this.bearing ?? 0;
+  },
+  update(la, lo, along, ms, jump) {
+    if (!this.on || !this.map) return;
+    let pos = [lo, la];
+    if (along != null) { const [a, o] = pointAt(route, along); pos = [o, a]; this.trim(route, along); }
+    const want = along != null ? this.heading(route, along) : this.bearing ?? 0;
+    // Turn smoothly: at most 50 degrees per update, along the shorter way round.
+    if (this.bearing == null) this.bearing = want;
+    else { let d = ((want - this.bearing + 540) % 360) - 180; d = Math.max(-50, Math.min(50, d)); this.bearing = (this.bearing + d + 360) % 360; }
+    this.car.setLngLat(pos).setRotation(this.bearing);
+    if (!nav?.follow) return;
+    const H = innerHeight;
+    const cam = { center: pos, bearing: this.bearing, pitch: 65, zoom: 17.6, padding: { top: H * .42, bottom: 40, left: 0, right: 0 } };
+    if (jump) this.map.jumpTo(cam); else this.map.easeTo({ ...cam, duration: ms, easing: t => t, essential: true });
+  }
+};
+window.__bsD3 = D3; // for tests
+$('viewBtn').addEventListener('click', () => {
+  const on = !D3.on;
+  try { localStorage.setItem('bsnav-3d', on ? '1' : '0'); } catch (e) {}
+  if (on) D3.start(); else { D3.show(false); if (layers.me) map.setView(layers.me.getLatLng(), 17); }
+});
+
 function onPosition(la, lo) {
   if (!route || !nav) return;
   showMe(la, lo);
-  if (nav.follow) map.setView([la, lo], Math.max(map.getZoom(), 17), { animate: false });
+  if (nav.follow && !D3.on) map.setView([la, lo], Math.max(map.getZoom(), 17), { animate: false });
 
   const p = project(route, la, lo);
+  const now = performance.now(), ms = Math.min(1500, Math.max(300, now - (nav.lastFix || now - 1000))); nav.lastFix = now;
+  D3.update(la, lo, p.d > 50 ? null : p.along, ms);
   if (p.d > 50) { if (++nav.off >= 3 && !nav.rerouting) reroute(la, lo); return; }
   nav.off = 0;
 
@@ -1542,7 +1658,7 @@ async function reroute(la, lo) {
   if (!nav.native && $('voice').checked && 'speechSynthesis' in window) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance('Rerouting'), { lang: 'en-AU' }));
   try {
     route = await computeRoute({ lat: la, lon: lo }, toPt, currentMode());
-    drawRoute(route, false); renderRoute(route);
+    drawRoute(route, false); renderRoute(route); D3.setRoute(route, 0);
     if (nav) { nav.spoken.clear(); nav.off = 0; if (nav.native) toNative(navPayload(true)); }
     setStatus('Rerouted', 'ok');
   } catch (e) { setStatus(e.message, 'err'); }
@@ -1572,6 +1688,7 @@ function startNav(sim) {
   speakOnce('start', route.steps[0].text);
   try { navigator.wakeLock?.request('screen').then(l => { if (nav) nav.lock = l; }).catch(() => {}); } catch (e) {}
   map.setView(route.pts[0], 17);
+  D3.start();
   if (sim) {
     // Simulation: a pretend car drives the route at the route's average speed x the chosen multiplier.
     document.body.classList.add('simulating');
@@ -1608,7 +1725,7 @@ function stopNav(arrived) {
   try { nav.lock?.release(); } catch (e) {}
   if (nav.native) toNative({ type: 'navStop' });
   nav = null;
-  const done = () => { document.body.classList.remove('navigating', 'simulating'); $('camChip').classList.remove('show'); $('limit').classList.remove('show'); if (route) drawRoute(route); };
+  const done = () => { document.body.classList.remove('navigating', 'simulating', 'view3d'); D3.on = false; $('camChip').classList.remove('show'); $('limit').classList.remove('show'); if (route) drawRoute(route); };
   if (!arrived) { done(); if ('speechSynthesis' in window) speechSynthesis.cancel(); }
   else setTimeout(done, 4000);
 }
@@ -1618,6 +1735,7 @@ $('stopBtn').addEventListener('click', () => stopNav());
 $('recenterBtn').addEventListener('click', () => {
   if (!nav) return;
   nav.follow = true; $('recenterBtn').classList.remove('show');
+  if (D3.on) return;
   if (layers.me) map.setView(layers.me.getLatLng(), 17);
 });
 
@@ -1673,7 +1791,7 @@ $('modeHint').textContent = MODE_HINTS[currentMode()];
 <script>
 // Self-update: if the site has a newer version than this (possibly cached) copy, reload once.
 (() => {
-  const BUILD = 'build-20261211202532';
+  const BUILD = 'build-20261211231656';
   if (location.protocol !== 'https:') return;
   const check = () => fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' })
     .then(r => r.ok ? r.text() : '').then(h => {
