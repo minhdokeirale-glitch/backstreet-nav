@@ -738,6 +738,12 @@ const fmt = m => m < 950 ? `${Math.max(0, Math.round(m / 10) * 10)} m` : `${(m /
 const fmtTime = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr ${m % 60} min`; };
 const spokenDist = m => m < 950 ? `${Math.round(m / 50) * 50} metres` : `${(m / 1000).toFixed(1)} kilometres`;
 const isPhone = () => matchMedia('(max-width:760px)').matches;
+// Inside the Backstreet iPhone app, a native bridge handles GPS and spoken turns
+// (so guidance keeps going with the screen locked). In a browser this is undefined.
+const NATIVE = window.webkit?.messageHandlers?.backstreet;
+const toNative = msg => { try { NATIVE?.postMessage(msg); } catch (e) {} };
+const navPayload = (reroute = false) => ({ type: 'navStart', reroute, voice: $('voice').checked, total: route.total,
+  pts: route.pts, cum: route.cum, steps: route.steps.map(s => ({ text: s.text, idx: s.idx })) });
 
 const MODE_HINTS = {
   shortest: 'Shortest: fewest kilometres, whatever the road.',
@@ -1188,13 +1194,13 @@ document.querySelectorAll('input[name=mode], #rRight, #rCross, #rTurns').forEach
   save();
   if (route && toPt && !nav) $('routeForm').requestSubmit(); // street data is cached, so this is quick
 }));
-$('voice').addEventListener('change', save);
+$('voice').addEventListener('change', () => { save(); toNative({ type: 'voice', on: $('voice').checked }); });
 
 // ---------- Navigation ----------
 function speakOnce(key, text) {
   if (!nav || nav.spoken.has(key)) return;
   nav.spoken.add(key);
-  if (!$('voice').checked || !('speechSynthesis' in window)) return;
+  if (nav.native || !$('voice').checked || !('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'en-AU';
   speechSynthesis.speak(u);
@@ -1242,11 +1248,11 @@ function onPosition(la, lo) {
 async function reroute(la, lo) {
   nav.rerouting = true;
   banner('', 'Rerouting…');
-  if ($('voice').checked && 'speechSynthesis' in window) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance('Rerouting'), { lang: 'en-AU' }));
+  if (!nav.native && $('voice').checked && 'speechSynthesis' in window) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance('Rerouting'), { lang: 'en-AU' }));
   try {
     route = await computeRoute({ lat: la, lon: lo }, toPt, currentMode());
     drawRoute(route, false); renderRoute(route);
-    if (nav) { nav.spoken.clear(); nav.off = 0; }
+    if (nav) { nav.spoken.clear(); nav.off = 0; if (nav.native) toNative(navPayload(true)); }
     setStatus('Rerouted', 'ok');
   } catch (e) { setStatus(e.message, 'err'); }
   finally { if (nav) nav.rerouting = false; }
@@ -1255,7 +1261,8 @@ async function reroute(la, lo) {
 const SIM_SPEED = 50 / 3.6 * 4; // 50 km/h shown at 4x speed, in metres per second
 function startNav(sim) {
   stopNav();
-  nav = { off: 0, spoken: new Set(), rerouting: false, cur: -1, follow: true };
+  nav = { off: 0, spoken: new Set(), rerouting: false, cur: -1, follow: true, native: !!NATIVE && !sim };
+  if (nav.native) toNative(navPayload());
   document.body.classList.add('navigating');
   $('recenterBtn').classList.remove('show');
   banner(fmt(route.steps[1] ? route.cum[route.steps[1].idx] : route.total), route.steps[0].text);
@@ -1283,6 +1290,7 @@ function stopNav(arrived) {
   clearInterval(nav.timer);
   if (nav.watch != null) navigator.geolocation.clearWatch(nav.watch);
   try { nav.lock?.release(); } catch (e) {}
+  if (nav.native) toNative({ type: 'navStop' });
   nav = null;
   const done = () => { document.body.classList.remove('navigating'); if (route) drawRoute(route); };
   if (!arrived) { done(); if ('speechSynthesis' in window) speechSynthesis.cancel(); }
