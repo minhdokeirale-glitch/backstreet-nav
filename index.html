@@ -151,6 +151,18 @@ body.navigating #camChip.show{display:flex}
 #limit.def{opacity:.8;border-style:dashed}
 body.navigating #limit.show{display:grid}
 
+/* Simulation controls */
+#simbar{position:fixed;z-index:1100;left:12px;right:12px;max-width:520px;margin:0 auto;bottom:calc(env(safe-area-inset-bottom,0px) + 86px);display:none;align-items:center;gap:6px;flex-wrap:nowrap;padding:8px;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
+body.navigating.simulating #simbar{display:flex}
+.simtag{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#fff;background:#5f6368;border-radius:6px;padding:3px 7px}
+.round.sm{width:40px;height:40px;box-shadow:none;background:var(--field);color:var(--ink)}
+.speeds{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.speeds button{border:0;background:none;min-width:34px;height:36px;font-weight:500;font-size:14px;color:var(--muted);cursor:pointer}
+.speeds button.on{background:color-mix(in srgb,var(--blue) 14%,var(--card));color:var(--blue-ink)}
+#simOff{min-height:36px;margin-left:auto;padding:0 12px}
+body.simulating #limit{bottom:calc(env(safe-area-inset-bottom,0px) + 150px)}
+body.simulating #recenterBtn{bottom:160px}
+
 /* Phone layout: search card on top, route card as a bottom sheet */
 @media (max-width:760px){
   #ui{top:0;left:0;right:0;width:auto;max-height:none;padding:max(8px,env(safe-area-inset-top)) 8px 0;gap:8px}
@@ -235,7 +247,7 @@ body.navigating #limit.show{display:grid}
     <div class="acts">
       <a class="pill primary" id="gmapsBtn" href="#" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24"><path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>Google Maps</a>
       <button type="button" class="pill" id="startBtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>Start</button>
-      <button type="button" class="pill" id="simBtn">Preview</button>
+      <button type="button" class="pill" id="simBtn">Simulate</button>
       <button type="button" class="pill" id="stepsBtn">Steps</button>
     </div>
     <div class="more">
@@ -257,6 +269,14 @@ body.navigating #limit.show{display:grid}
 <div id="camChip" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="10" rx="2" fill="#fff"/><rect x="9" y="5.5" width="6" height="3" rx="1" fill="#fff"/><circle cx="12" cy="13" r="2.8" fill="#d93025"/></svg><span id="camTxt"></span></div>
 <div id="limit" title="Speed limit"></div>
 <button type="button" id="recenterBtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>Re-centre</button>
+<div id="simbar" role="group" aria-label="Simulation controls">
+  <span class="simtag" title="Simulation">Sim</span>
+  <button type="button" class="round sm" id="simPause" aria-label="Pause simulation"><svg class="i" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>
+  <div class="speeds" role="radiogroup" aria-label="Simulation speed">
+    <button type="button" data-x="1">1×</button><button type="button" data-x="2">2×</button><button type="button" data-x="4" class="on">4×</button><button type="button" data-x="8">8×</button>
+  </div>
+  <button type="button" class="pill" id="simOff">Off route</button>
+</div>
 <div id="navbar">
   <button type="button" class="round" id="stopBtn" title="Exit navigation" aria-label="Exit navigation"><svg class="i" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
   <div class="eta"><b id="nTime"></b><span id="nInfo"></span></div>
@@ -1443,7 +1463,18 @@ async function reroute(la, lo) {
   finally { if (nav) nav.rerouting = false; }
 }
 
-const SIM_SPEED = 50 / 3.6 * 4; // 50 km/h shown at 4x speed, in metres per second
+const PAUSE_ICON = '<svg class="i" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>';
+const PLAY_ICON = '<svg class="i" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+function setPauseIcon(paused) {
+  $('simPause').innerHTML = paused ? PLAY_ICON : PAUSE_ICON;
+  $('simPause').setAttribute('aria-label', paused ? 'Resume simulation' : 'Pause simulation');
+}
+$('simPause').addEventListener('click', () => { if (!nav?.sim) return; nav.sim.paused = !nav.sim.paused; setPauseIcon(nav.sim.paused); });
+document.querySelectorAll('.speeds button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.speeds button').forEach(x => x.classList.toggle('on', x === b));
+  if (nav?.sim) nav.sim.mult = Number(b.dataset.x);
+}));
+$('simOff').addEventListener('click', () => { if (nav?.sim) { nav.sim.off = 8; setStatus('Simulating going off route…'); } });
 function startNav(sim) {
   stopNav();
   nav = { off: 0, spoken: new Set(), rerouting: false, cur: -1, follow: true, native: !!NATIVE && !sim };
@@ -1456,10 +1487,24 @@ function startNav(sim) {
   try { navigator.wakeLock?.request('screen').then(l => { if (nav) nav.lock = l; }).catch(() => {}); } catch (e) {}
   map.setView(route.pts[0], 17);
   if (sim) {
-    let along = 0;
+    // Simulation: a pretend car drives the route at the route's average speed x the chosen multiplier.
+    document.body.classList.add('simulating');
+    nav.sim = { along: 0, mult: Number(document.querySelector('.speeds .on')?.dataset.x || 4), paused: false, off: 0, r: route };
+    setPauseIcon(false);
     nav.timer = setInterval(() => {
-      along = Math.min(route.total, along + SIM_SPEED * 0.5);
-      const [la, lo] = pointAt(route, along);
+      const S = nav.sim;
+      if (S.paused) return;
+      if (S.r !== route) { S.r = route; S.along = 0; S.off = 0; } // rerouted: carry on along the new route
+      const speed = route.total / Math.max(route.secs, 1); // metres per second at 1x
+      S.along = Math.min(route.total, S.along + speed * S.mult * 0.5);
+      let [la, lo] = pointAt(route, S.along);
+      if (S.off > 0) {
+        // "Go off route": move 80 m to the side of the direction of travel.
+        S.off--;
+        const [la2, lo2] = pointAt(route, Math.min(route.total, S.along + 15));
+        const k = Math.cos(la * Math.PI / 180), dy = la2 - la, dx = (lo2 - lo) * k, len = Math.hypot(dx, dy) || 1;
+        la += (-dx / len) * 80 / 111320; lo += (dy / len) * 80 / 111320 / k;
+      }
       onPosition(la, lo);
     }, 500);
   } else {
@@ -1477,7 +1522,7 @@ function stopNav(arrived) {
   try { nav.lock?.release(); } catch (e) {}
   if (nav.native) toNative({ type: 'navStop' });
   nav = null;
-  const done = () => { document.body.classList.remove('navigating'); $('camChip').classList.remove('show'); $('limit').classList.remove('show'); if (route) drawRoute(route); };
+  const done = () => { document.body.classList.remove('navigating', 'simulating'); $('camChip').classList.remove('show'); $('limit').classList.remove('show'); if (route) drawRoute(route); };
   if (!arrived) { done(); if ('speechSynthesis' in window) speechSynthesis.cancel(); }
   else setTimeout(done, 4000);
 }
