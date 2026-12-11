@@ -1580,11 +1580,12 @@ const D3 = {
       paint: { 'fill-extrusion-color': bc, 'fill-extrusion-opacity': .92, 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0] } });
     try { m.setSky({ 'sky-color': night ? '#0E1416' : '#BFD8E6', 'horizon-color': night ? '#1E2A2C' : '#EEF3F1', 'fog-color': night ? '#151B1C' : '#E6EAE8',
       'sky-horizon-blend': .6, 'horizon-fog-blend': .7, 'fog-ground-blend': .4, 'atmosphere-blend': 0 }); } catch (e) {}
-    const below = layers.find(l => l.type === 'symbol')?.id;
+    // Draw the route above every road layer but below street names.
+    const lastLine = layers.map(l => l.type).lastIndexOf('line');
+    const below = layers.find((l, k) => k > lastLine && l.type === 'symbol')?.id;
     m.addSource('route', { type: 'geojson', data: { type: 'LineString', coordinates: [] } });
     const w = k => ['interpolate', ['exponential', 2], ['zoom'], 14, 4 * k, 18, 26 * k, 20, 90 * k];
-    m.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#0A5A4E', 'line-width': w(1.35) } }, below);
-    m.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#19B39A', 'line-width': w(1) } }, below);
+    m.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#19B39A', 'line-width': w(1.15), 'line-opacity': 1 } }, below);
     const el = document.createElement('div'); el.id = 'car';
     el.innerHTML = '<svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="26" fill="#fff" fill-opacity=".22"/><path d="M28 8 44 46 28 38 12 46z" fill="#fff"/><path d="M28 13 40 42 28 35.5 16 42z" fill="#1E6FE0"/></svg>';
     this.car = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat([145, -37.8]).addTo(m);
@@ -1821,7 +1822,7 @@ $('modeHint').textContent = MODE_HINTS[currentMode()];
 <script>
 // Self-update: if the site has a newer version than this (possibly cached) copy, reload once.
 (() => {
-  const BUILD = 'build-20261211233428';
+  const BUILD = 'build-20261211233651';
   if (location.protocol !== 'https:') return;
   const check = () => fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' })
     .then(r => r.ok ? r.text() : '').then(h => {
