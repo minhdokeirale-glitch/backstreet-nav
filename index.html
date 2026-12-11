@@ -70,7 +70,7 @@ body.has-route #goBtn{display:none}
 #goBtn:disabled{opacity:.6}
 
 /* Options panel */
-#opts{margin:12px -12px -10px;padding:12px 16px 16px;border-top:1px solid var(--line)}
+#opts{margin:12px -12px -10px;padding:12px 16px 16px;border-top:1px solid var(--line);max-height:calc(100vh - 240px);max-height:calc(100dvh - 240px);overflow-y:auto;overscroll-behavior:contain}
 #opts h3{margin:6px 0 6px;font-size:14px;font-weight:500}
 #opts h3+.hint{margin-bottom:6px}
 .sw{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;cursor:pointer;font-size:14px}
@@ -202,16 +202,23 @@ body.navigating #limit.show{display:grid}
       <label class="sw"><span>Avoid crossing main roads without lights</span><input type="checkbox" id="rCross" checked></label>
       <label class="sw"><span>Fewer turns</span><input type="checkbox" id="rTurns"></label>
       <label class="sw"><span>Spoken directions</span><input type="checkbox" id="voice" checked></label>
+      <p class="hint">Always on: no U-turns (except at dead ends) and turn bans mapped in OpenStreetMap.</p>
       <h3 style="margin-top:14px">Speed cameras</h3>
       <label class="sw"><span>Show speed cameras on the map</span><input type="checkbox" id="rCams" checked></label>
       <label class="sw"><span>Warn me about cameras on my route</span><input type="checkbox" id="rCamWarn" checked></label>
       <p class="hint" id="camInfo">Fixed cameras from the Victorian Government's official list. Mobile cameras can't be shown.</p>
-      <p class="hint">Always on: no U-turns (except at dead ends) and turn bans mapped in OpenStreetMap.</p>
+      <h3 style="margin-top:14px">Melbourne offline pack</h3>
+      <p class="hint">Streets for everywhere within 100 km of the GPO, saved on this device.</p>
+      <p class="hint" id="packInfo" style="margin-top:4px"></p>
+      <div class="row2">
+        <button type="button" class="pill primary" id="packBtn">Download offline pack</button>
+        <button type="button" class="pill" id="packStop" hidden>Stop</button>
+      </div>
       <h3 style="margin-top:14px">Street data</h3>
       <p class="hint" id="dataInfo"></p>
       <div class="row2">
         <button type="button" class="pill" id="saveViewBtn">Save visible area</button>
-        <button type="button" class="pill" id="refreshBtn">Update data</button>
+        <button type="button" class="pill" id="refreshBtn">Update this trip</button>
       </div>
     </div>
   </section>
@@ -1042,20 +1049,20 @@ node.pts[highway=traffic_signals];
 out ids qt;
 .bans out body qt;`;
 }
-async function fetchRoads(b) {
+async function fetchRoads(b, label = '') {
   let lastErr;
   // Try the main server up to 3 times (it often says "busy" for a moment), then the backup once.
   const attempts = [OVERPASS[0], OVERPASS[0], OVERPASS[0], OVERPASS[1]];
   for (let n = 0; n < attempts.length; n++) {
     const url = attempts[n];
     if (n > 0 && lastErr && lastErr.busy) {
-      for (let s = 8; s > 0; s--) { setStatus(`Street-data server is busy. Trying again in ${s} s…`); await new Promise(r => setTimeout(r, 1000)); }
+      for (let s = 8; s > 0; s--) { setStatus(`Street-data server is busy${label}. Trying again in ${s} s…`); await new Promise(r => setTimeout(r, 1000)); }
     }
     const t0 = performance.now();
     const secs = () => Math.round((performance.now() - t0) / 1000);
-    const timer = setInterval(() => setStatus(`Downloading streets for this area… ${secs()} s (first time only)`), 1000);
+    const timer = setInterval(() => setStatus(`Downloading streets${label}… ${secs()} s (first time only)`), 1000);
     try {
-      setStatus('Downloading streets for this area…');
+      setStatus(`Downloading streets${label}…`);
       const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(overpassQuery(b)), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
       clearInterval(timer);
       if (!r.ok) throw Object.assign(new Error(`The street-data server is busy (${r.status}). Try again in a minute.`), { busy: [429, 502, 503, 504].includes(r.status) });
@@ -1065,12 +1072,12 @@ async function fetchRoads(b) {
         const { done, value } = await reader.read();
         if (done) break;
         chunks.push(value); got += value.length;
-        setStatus(`Downloading street data… ${(got / 1048576).toFixed(1)} MB`);
+        setStatus(`Downloading street data${label}… ${(got / 1048576).toFixed(1)} MB`);
       }
       const all = new Uint8Array(got);
       let o = 0;
       for (const c of chunks) { all.set(c, o); o += c.length; }
-      setStatus('Reading street data…'); await tick();
+      setStatus(`Reading street data${label}…`); await tick();
       const data = JSON.parse(new TextDecoder().decode(all));
       if (!data.elements || !data.elements.some(e => e.type === 'way')) throw Object.assign(new Error('The street-data server sent back no roads. Try again in a minute.'), { busy: true });
       console.log(`Street data: ${secs()} s, ${(got / 1048576).toFixed(1)} MB from ${url}`);
@@ -1088,70 +1095,138 @@ function makeBbox(a, b) {
   return { s: s - pl, n: n + pl, w: w - po, e: e + po };
 }
 
-// ---------- Saved street data (IndexedDB: a database inside your browser, on this device) ----------
+// ---------- Street data as tiles (saved in IndexedDB: a database inside your browser, on this device) ----------
+// The map is split into 0.2° x 0.2° tiles (about 22 x 18 km). Each tile is downloaded once from
+// OpenStreetMap, slimmed down to what the router needs, and kept on this device. A trip loads just
+// the tiles it crosses. The "Melbourne offline pack" downloads every tile within 100 km of the GPO.
+const TILE = 0.2;
+const GPO = { lat: -37.8136, lon: 144.9631 };
+const PACK_KM = 100;
+const tileKey = (i, j) => `${i}_${j}`;
+const tileBox = key => { const [i, j] = key.split('_').map(Number); return { s: i * TILE, w: j * TILE, n: (i + 1) * TILE, e: (j + 1) * TILE }; };
+function tilesFor(b) {
+  const keys = [];
+  for (let i = Math.floor(b.s / TILE); i <= Math.floor(b.n / TILE); i++)
+    for (let j = Math.floor(b.w / TILE); j <= Math.floor(b.e / TILE); j++) keys.push(tileKey(i, j));
+  return keys;
+}
+// Every tile whose nearest point is within 100 km of the GPO, centre first.
+const PACK_TILES = (() => {
+  const out = [];
+  for (let i = Math.floor((GPO.lat - 1) / TILE); i <= Math.floor((GPO.lat + 1) / TILE); i++)
+    for (let j = Math.floor((GPO.lon - 1.3) / TILE); j <= Math.floor((GPO.lon + 1.3) / TILE); j++) {
+      const b = tileBox(tileKey(i, j));
+      const la = Math.min(Math.max(GPO.lat, b.s), b.n), lo = Math.min(Math.max(GPO.lon, b.w), b.e);
+      if (dist(GPO.lat, GPO.lon, la, lo) <= PACK_KM * 1000) out.push({ key: tileKey(i, j), d: dist(GPO.lat, GPO.lon, (b.s + b.n) / 2, (b.w + b.e) / 2) });
+    }
+  return out.sort((a, b) => a.d - b.d).map(t => t.key);
+})();
+
 let idbConn = null;
 function idb() {
   if (idbConn) return Promise.resolve(idbConn);
   return new Promise((res, rej) => {
-    const rq = indexedDB.open('bsnav', 1);
-    rq.onupgradeneeded = () => rq.result.createObjectStore('areas');
+    const rq = indexedDB.open('bsnav', 2);
+    rq.onupgradeneeded = () => {
+      const db = rq.result;
+      if (db.objectStoreNames.contains('areas')) db.deleteObjectStore('areas'); // old format, replaced by tiles
+      if (!db.objectStoreNames.contains('tiles')) db.createObjectStore('tiles');
+    };
     rq.onsuccess = () => { idbConn = rq.result; res(idbConn); };
     rq.onerror = () => rej(rq.error);
   });
 }
 function idbDo(mode, fn) {
   return idb().then(db => new Promise((res, rej) => {
-    const tx = db.transaction('areas', mode), rq = fn(tx.objectStore('areas'));
+    const tx = db.transaction('tiles', mode), rq = fn(tx.objectStore('tiles'));
     tx.oncomplete = () => res(rq && rq.result);
     tx.onerror = tx.onabort = () => rej(tx.error);
   }));
 }
-const MAX_AREAS = 4;
-const areaList = () => { try { return JSON.parse(localStorage.getItem('bsnav-areas') || '[]'); } catch (e) { return []; } };
-const setAreaList = l => { try { localStorage.setItem('bsnav-areas', JSON.stringify(l)); } catch (e) {} };
-async function saveArea(G) {
-  const id = 'a' + Date.now();
-  try {
-    await idbDo('readwrite', st => st.put(G, id));
-    const list = areaList();
-    list.push({ id, bbox: G.bbox, savedAt: G.savedAt });
-    while (list.length > MAX_AREAS) { const old = list.shift(); await idbDo('readwrite', st => st.delete(old.id)).catch(() => {}); }
-    setAreaList(list);
-  } catch (e) { console.warn('Could not save street data', e); }
-  showDataInfo();
-}
-async function loadAreaFor(a, b) {
-  const list = areaList().filter(x => inside(x.bbox, a) && inside(x.bbox, b)).sort((x, y) => y.savedAt - x.savedAt);
-  for (const x of list) {
-    try { const G = await idbDo('readonly', st => st.get(x.id)); if (G && G.eFrom && G.version === GRAPH_VERSION) return G; } catch (e) {}
+// What's saved, kept in localStorage so the panel can show it without opening every tile.
+const tileIndex = () => { try { return JSON.parse(localStorage.getItem('bsnav-tiles') || '{}'); } catch (e) { return {}; } };
+function noteTile(key, bytes) { const ix = tileIndex(); ix[key] = { at: Date.now(), bytes }; try { localStorage.setItem('bsnav-tiles', JSON.stringify(ix)); } catch (e) {} }
+try { localStorage.removeItem('bsnav-areas'); } catch (e) {}
+
+// Same slim format as the tile builder: n = flat [id, latE6, lonE6...], s = traffic-light node ids,
+// w = [id, highway, name, ref, oneway, junction, maxspeed, [node ids]], r = [restriction, fromWay, viaNode, toWay].
+function compactTile(els, key) {
+  const n = [], s = [], w = [], r = [];
+  for (const e of els) {
+    if (e.type === 'node') { if (e.lat === undefined) s.push(e.id); else n.push(e.id, Math.round(e.lat * 1e6), Math.round(e.lon * 1e6)); }
+    else if (e.type === 'way' && e.nodes) { const g = e.tags || {}; w.push([e.id, g.highway || '', g.name || '', g.ref || '', g.oneway || '', g.junction || '', g.maxspeed || '', e.nodes]); }
+    else if (e.type === 'relation' && e.tags && e.tags.type === 'restriction' && e.members) {
+      const kind = e.tags.restriction || e.tags['restriction:motorcar'];
+      if (!kind || (e.tags.except || '').includes('motorcar')) continue;
+      const from = e.members.find(m => m.role === 'from' && m.type === 'way'), via = e.members.find(m => m.role === 'via' && m.type === 'node'), to = e.members.find(m => m.role === 'to' && m.type === 'way');
+      if (from && via && to) r.push([kind, from.ref, via.ref, to.ref]);
+    }
   }
-  return null;
+  return { v: 1, key, at: Date.now(), n, s, w, r };
 }
+function tilesToElements(tiles) {
+  const els = [], seenW = new Set(), seenR = new Set();
+  for (const t of tiles) {
+    for (let k = 0; k < t.n.length; k += 3) els.push({ type: 'node', id: t.n[k], lat: t.n[k + 1] / 1e6, lon: t.n[k + 2] / 1e6 });
+    for (const id of t.s) els.push({ type: 'node', id });
+    for (const w of t.w) {
+      if (seenW.has(w[0])) continue; // roads crossing a tile edge appear in both tiles
+      seenW.add(w[0]);
+      els.push({ type: 'way', id: w[0], nodes: w[7], tags: { highway: w[1], name: w[2], ref: w[3], oneway: w[4], junction: w[5], maxspeed: w[6] } });
+    }
+    for (const r of t.r) {
+      const k = r.join('|');
+      if (seenR.has(k)) continue;
+      seenR.add(k);
+      els.push({ type: 'relation', tags: { type: 'restriction', restriction: r[0] }, members: [{ type: 'way', ref: r[1], role: 'from' }, { type: 'node', ref: r[2], role: 'via' }, { type: 'way', ref: r[3], role: 'to' }] });
+    }
+  }
+  return els;
+}
+
+async function downloadTile(key, label = '') {
+  const els = (await fetchRoads(tileBox(key), label)).elements;
+  const t = compactTile(els, key);
+  try { await idbDo('readwrite', st => st.put(t, key)); noteTile(key, t.n.length * 4 + t.w.length * 40); } catch (e) { console.warn('Could not save tile', e); }
+  return t;
+}
+async function getTile(key, label) {
+  try { const t = await idbDo('readonly', st => st.get(key)); if (t && t.v === 1) return t; } catch (e) {}
+  return downloadTile(key, label);
+}
+
 function showDataInfo() {
-  const list = areaList();
-  if (!list.length) { $('dataInfo').textContent = 'Nothing saved yet. The first route in an area takes 30–60 s to download, then trips inside it are quick.'; return; }
-  const newest = Math.max(...list.map(x => x.savedAt));
-  const days = Math.floor((Date.now() - newest) / 86400000);
-  $('dataInfo').textContent = `${list.length} area${list.length > 1 ? 's' : ''} saved on this device, newest from ${new Date(newest).toLocaleDateString('en-AU')}. `
-    + (days > 30 ? 'Over a month old, so consider updating.' : 'Trips inside a saved area start in a second or two.');
+  const ix = tileIndex(), keys = Object.keys(ix);
+  const inPack = PACK_TILES.filter(k => ix[k]).length;
+  $('packInfo').textContent = inPack === PACK_TILES.length
+    ? `All ${PACK_TILES.length} tiles saved: every trip within 100 km of the GPO works offline and starts in a second or two.`
+    : `${inPack} of ${PACK_TILES.length} tiles saved. Download the rest once on Wi-Fi (about an hour; keep Backstreet open) and trips anywhere within 100 km start straight away.`;
+  $('packBtn').textContent = inPack === PACK_TILES.length ? 'Update offline pack' : (inPack ? 'Continue download' : 'Download offline pack');
+  if (!keys.length) { $('dataInfo').textContent = 'Nothing saved yet. Each new area takes 30–60 s to download the first time.'; return; }
+  const oldest = Math.min(...keys.map(k => ix[k].at));
+  const days = Math.floor((Date.now() - oldest) / 86400000);
+  $('dataInfo').textContent = `${keys.length} tile${keys.length > 1 ? 's' : ''} saved on this device in total. `
+    + (days > 90 ? `Some are ${days} days old, so consider updating.` : 'Trips in saved tiles start in a second or two.');
 }
-async function downloadArea(bb) {
-  if (dist(bb.s, bb.w, bb.n, bb.e) > 60000) throw new Error('That area is too big. Keep it under about 40 km across.');
-  const data = await fetchRoads(bb);
-  setStatus('Building the road network…'); await tick();
-  const G = buildGraph(data, bb);
-  G.savedAt = Date.now();
-  setStatus('Saving street data on this device…'); await tick();
-  await saveArea(G);
-  graph = G;
-  return G;
-}
+
+// Load (or download) the tiles a trip crosses and join them into one road network.
 async function getGraph(a, b) {
   if (graph && graph.version === GRAPH_VERSION && inside(graph.bbox, a) && inside(graph.bbox, b)) return graph;
-  setStatus('Loading saved street data…'); await tick();
-  const G = await loadAreaFor(a, b);
-  if (G) { graph = G; return G; }
-  return downloadArea(makeBbox(a, b));
+  const s = Math.min(a.lat, b.lat), n = Math.max(a.lat, b.lat), w = Math.min(a.lon, b.lon), e = Math.max(a.lon, b.lon);
+  const pad = 0.012; // ~1.3 km around the trip, so the route can go a little wide
+  const keys = tilesFor({ s: s - pad, n: n + pad, w: w - pad, e: e + pad });
+  if (keys.length > 40) throw new Error('That trip is too long for this app. Keep it under about 100 km.');
+  const tiles = [];
+  for (let k = 0; k < keys.length; k++) {
+    setStatus(keys.length > 1 ? `Loading streets: tile ${k + 1} of ${keys.length}…` : 'Loading streets…'); await tick();
+    tiles.push(await getTile(keys[k], keys.length > 1 ? ` (tile ${k + 1} of ${keys.length})` : ''));
+  }
+  setStatus('Building the road network…'); await tick();
+  const boxes = keys.map(tileBox);
+  const bb = { s: Math.min(...boxes.map(x => x.s)), n: Math.max(...boxes.map(x => x.n)), w: Math.min(...boxes.map(x => x.w)), e: Math.max(...boxes.map(x => x.e)) };
+  graph = buildGraph({ elements: tilesToElements(tiles) }, bb);
+  showDataInfo();
+  return graph;
 }
 
 async function computeRoute(a, b, mode) {
@@ -1415,24 +1490,46 @@ $('recenterBtn').addEventListener('click', () => {
   if (layers.me) map.setView(layers.me.getLatLng(), 17);
 });
 
-let busy = false;
+let busy = false, packStop = false;
 async function dataJob(fn) {
   if (busy) return;
-  busy = true; $('saveViewBtn').disabled = $('refreshBtn').disabled = $('goBtn').disabled = true;
+  busy = true; $('saveViewBtn').disabled = $('refreshBtn').disabled = $('goBtn').disabled = $('packBtn').disabled = true;
   try { await fn(); } catch (e) { console.error(e); setStatus(e.message || String(e), 'err'); }
-  finally { busy = false; $('saveViewBtn').disabled = $('refreshBtn').disabled = $('goBtn').disabled = false; }
+  finally { busy = false; $('saveViewBtn').disabled = $('refreshBtn').disabled = $('goBtn').disabled = $('packBtn').disabled = false; showDataInfo(); }
 }
+// Download a list of tiles one at a time (polite to the free server), skipping ones already saved unless refresh is set.
+async function downloadTiles(keys, what, refresh = false) {
+  const ix = tileIndex();
+  const todo = refresh ? keys : keys.filter(k => !ix[k]);
+  if (!todo.length) { setStatus(`${what}: already saved.`, 'ok'); return; }
+  packStop = false;
+  try { navigator.wakeLock?.request('screen').then(l => { downloadTiles.lock = l; }).catch(() => {}); } catch (e) {}
+  for (let k = 0; k < todo.length; k++) {
+    if (packStop) { setStatus(`${what}: stopped. ${k} of ${todo.length} tiles downloaded; tap to continue later.`); return; }
+    await downloadTile(todo[k], ` (${what}: tile ${k + 1} of ${todo.length})`);
+    showDataInfo();
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  try { downloadTiles.lock?.release(); } catch (e) {}
+  graph = null; // pick up the fresh data on the next route
+  setStatus(`${what}: done.`, 'ok');
+}
+$('packBtn').addEventListener('click', () => {
+  const all = PACK_TILES.every(k => tileIndex()[k]);
+  $('packStop').hidden = false;
+  dataJob(() => downloadTiles(PACK_TILES, 'Offline pack', all)).finally(() => { $('packStop').hidden = true; });
+});
+$('packStop').addEventListener('click', () => { packStop = true; setStatus('Stopping after this tile…'); });
 $('saveViewBtn').addEventListener('click', () => dataJob(async () => {
   const B = map.getBounds();
-  const bb = { s: B.getSouth(), n: B.getNorth(), w: B.getWest(), e: B.getEast() };
-  if (dist(bb.s, bb.w, bb.n, bb.e) > 40000) throw new Error('Zoom in a bit first: the visible area can be at most about 40 km corner to corner.');
-  await downloadArea(bb);
-  setStatus('Saved. Routes inside this area are now quick.', 'ok');
+  const keys = tilesFor({ s: B.getSouth(), n: B.getNorth(), w: B.getWest(), e: B.getEast() });
+  if (keys.length > 30) throw new Error('Zoom in a bit first: that view needs more than 30 tiles. For all of Melbourne, use the offline pack.');
+  await downloadTiles(keys, 'Visible area');
 }));
 $('refreshBtn').addEventListener('click', () => dataJob(async () => {
-  if (!fromPt || !toPt) throw new Error('Pick a start and destination first. This re-downloads the area around that trip.');
-  await downloadArea(makeBbox(fromPt, toPt));
-  setStatus('Street data updated', 'ok');
+  if (!fromPt || !toPt) throw new Error('Pick a start and destination first. This re-downloads the streets around that trip.');
+  const s = Math.min(fromPt.lat, toPt.lat) - 0.012, n = Math.max(fromPt.lat, toPt.lat) + 0.012, w = Math.min(fromPt.lon, toPt.lon) - 0.012, e = Math.max(fromPt.lon, toPt.lon) + 0.012;
+  await downloadTiles(tilesFor({ s, n, w, e }), 'This trip', true);
   if (route) $('routeForm').requestSubmit();
 }));
 
