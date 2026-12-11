@@ -189,7 +189,7 @@ body.navigating #recenterBtn.show{display:flex}
       <h3>Route style</h3>
       <p class="hint" id="modeHint"></p>
       <h3 style="margin-top:14px">Rules</h3>
-      <label class="sw"><span>Avoid unprotected right turns</span><input type="checkbox" id="rRight" checked></label>
+      <label class="sw"><span>Avoid right turns onto main roads without lights</span><input type="checkbox" id="rRight" checked></label>
       <label class="sw"><span>Avoid crossing main roads without lights</span><input type="checkbox" id="rCross" checked></label>
       <label class="sw"><span>Fewer turns</span><input type="checkbox" id="rTurns"></label>
       <label class="sw"><span>Spoken directions</span><input type="checkbox" id="voice" checked></label>
@@ -400,12 +400,13 @@ function turnInfo(G, e1, e2) {
     rb: wi.rb || wo.rb,          // roundabouts have their own give-way rules
     sig: !!G.sig[v],             // traffic lights at this junction
     busy: G.maxRank[v] >= 2,     // a tertiary or bigger road meets here
-    minor: wi.rank < 2 && wo.rank < 2 // we come from and go to quiet streets
+    minor: wi.rank < 2 && wo.rank < 2, // we come from and go to quiet streets
+    ontoBusier: wo.rank >= 2 && wo.rank > wi.rank // joining a busier road (traffic from both sides)
   };
 }
 
 // Extra cost (in "weighted metres", same units as road cost) for each rule.
-const RULE_COST = { rightMain: 3000, rightMinor: 25, rightSignal: 40, crossMain: 2500, turn: 60, deadEndUturn: 100 };
+const RULE_COST = { rightOnto: 3000, crossMain: 2500, turn: 60, deadEndUturn: 100 };
 // Back-street modes make main roads cost up to 30x, so rule penalties must grow too,
 // or the router would rather take a dangerous turn than drive a few metres of main road.
 const RULE_SCALE = { shortest: 1, prefer: 4, strict: 15 };
@@ -413,10 +414,10 @@ function turnCost(info, rules) {
   if (info.kind === 'bend' || info.rb) return 0;
   let c = 0;
   if (rules.fewerTurns && info.kind !== 'straight') c += RULE_COST.turn;
-  if (rules.noUnprotectedRight && info.kind === 'right') {
-    if (info.sig) c += RULE_COST.rightSignal;          // lights, but maybe no green arrow
-    else c += info.busy ? RULE_COST.rightMain : RULE_COST.rightMinor;
-  }
+  // Right turns where you only give way to oncoming traffic are fine (lights or not).
+  // The risky one: turning right from a side street onto a busier road with no lights,
+  // where you need a gap in traffic from both directions at once.
+  if (rules.noUnprotectedRight && info.kind === 'right' && !info.sig && info.ontoBusier) c += RULE_COST.rightOnto;
   if (rules.noUnsignalCross && info.kind === 'straight' && !info.sig && info.busy && info.minor) c += RULE_COST.crossMain;
   return c;
 }
@@ -579,11 +580,11 @@ function buildRoute(G, res) {
   });
   steps.push({ text: 'Arrive at your destination', idx: pts.length - 1, len: 0 });
   // Count the risky manoeuvres left on this route, so the panel can show them.
-  const turns = { rightMain: 0, rightMinor: 0, rightSignal: 0, crossMain: 0 };
+  const turns = { rightOnto: 0, crossMain: 0 };
   for (let k = 1; k < (res.edges || []).length; k++) {
     const ti = turnInfo(G, res.edges[k - 1], res.edges[k]);
     if (ti.rb || ti.kind === 'bend') continue;
-    if (ti.kind === 'right') turns[ti.sig ? 'rightSignal' : ti.busy ? 'rightMain' : 'rightMinor']++;
+    if (ti.kind === 'right' && !ti.sig && ti.ontoBusier) turns.rightOnto++;
     if (ti.kind === 'straight' && !ti.sig && ti.busy && ti.minor) turns.crossMain++;
   }
   return { pts, cum, total, mainLen, secs, steps, turns };
@@ -1123,9 +1124,8 @@ function renderRoute(r) {
   $('sTime').append(fmtTime(r.secs), Object.assign(document.createElement('small'), { textContent: `(${fmt(r.total)})` }));
   $('sVia').textContent = `${via ? `via ${via} · ` : ''}${Math.round(100 * r.mainLen / r.total)}% on main roads`;
   const T = r.turns, tags = [];
-  tags.push([T.rightMain === 0 ? 'good' : 'warn', T.rightMain === 0 ? 'No unprotected right turns at main roads' : `${T.rightMain} unprotected right turn${T.rightMain > 1 ? 's' : ''} at main roads`]);
+  tags.push([T.rightOnto === 0 ? 'good' : 'warn', T.rightOnto === 0 ? 'No right turns onto main roads without lights' : `${T.rightOnto} right turn${T.rightOnto > 1 ? 's' : ''} onto main roads without lights`]);
   if (T.crossMain) tags.push(['warn', `${T.crossMain} main-road crossing${T.crossMain > 1 ? 's' : ''} without lights`]);
-  if (T.rightSignal) tags.push(['', `${T.rightSignal} right turn${T.rightSignal > 1 ? 's' : ''} at lights`]);
   $('sTurns').innerHTML = '';
   for (const [k, txt] of tags) $('sTurns').append(Object.assign(document.createElement('span'), { className: `tag ${k}`, textContent: txt }));
 
