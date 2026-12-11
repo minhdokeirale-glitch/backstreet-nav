@@ -83,7 +83,7 @@ extension WebCoordinator: WKUIDelegate {
     /// Links that open a new window (the "Google Maps" button) go to the Google Maps app or Safari.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = navigationAction.request.url { UIApplication.shared.open(url) }
+        if let url = navigationAction.request.url { UIApplication.shared.open(url, options: [:], completionHandler: nil) }
         return nil
     }
 }
@@ -94,7 +94,7 @@ extension WebCoordinator: WKNavigationDelegate {
         guard let url = navigationAction.request.url else { return .allow }
         let isApp = url.isFileURL || url.scheme == "about" || url.host == WebView.siteURL.host
         if isApp || navigationAction.targetFrame?.isMainFrame == false { return .allow }
-        UIApplication.shared.open(url)
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
         return .cancel
     }
 
