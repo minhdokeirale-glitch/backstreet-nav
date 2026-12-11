@@ -7,175 +7,230 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Backstreet">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161C1D" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="icon.png">
 <title>Backstreet Nav</title>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-/* Look: Google Maps-style. Full-screen map, white floating cards with soft shadows,
-   blue for routes and main actions, green banner while navigating. */
+/* Backstreet design system
+   Bluestone (Melbourne laneway paving) for ink and the driving banner, laneway teal for
+   the route and main actions, signal amber for cautions, camera red for cameras.
+   Atkinson Hyperlegible for words (made for reading at a glance);
+   Barlow Semi Condensed for numbers, like the figures on road signs. */
 :root{color-scheme:light dark;
-  --card:light-dark(#fff,#202124);--ink:light-dark(#202124,#e8eaed);--muted:light-dark(#5f6368,#9aa0a6);
-  --line:light-dark(#dadce0,#3c4043);--field:light-dark(#f1f3f4,#303134);--hover:light-dark(#f1f3f4,#2c2d30);
-  --blue:#1a73e8;--blue-ink:light-dark(#1a73e8,#8ab4f8);--green:#0f7b4f;--red:#d93025;--amber:#f9ab00;
-  --shadow:0 1px 2px rgba(60,64,67,.3),0 2px 6px 2px rgba(60,64,67,.15);--sheetH:0px}
+  --bluestone:#24302F;--teal:#0E7C6B;--teal-2:#14A08A;--amber:#E5A11A;--red:#C8352B;
+  --bg:light-dark(#fff,#161C1D);--raise:light-dark(#fff,#1E2627);--ink:light-dark(#1B2423,#E7ECEB);
+  --muted:light-dark(#5B6866,#9AA8A6);--line:light-dark(#E1E6E5,#2E3A3A);--field:light-dark(#F0F3F2,#263031);
+  --tint:light-dark(#E3F2EF,#16332E);--teal-ink:light-dark(#0B6A5B,#5ED3BD);
+  --nums:"Barlow Semi Condensed","Arial Narrow",Atkinson,sans-serif;
+  --sh1:0 1px 2px rgba(20,32,31,.10),0 4px 14px rgba(20,32,31,.10);
+  --sh2:0 2px 6px rgba(20,32,31,.12),0 12px 32px rgba(20,32,31,.16);
+  --sheetH:0px;--ease:cubic-bezier(.2,.8,.2,1)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0;overflow:hidden}
-body{color:var(--ink);font:15px/1.45 Roboto,-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;background:#e5e3df}
+body{color:var(--ink);font:15px/1.45 "Atkinson Hyperlegible",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:light-dark(#E8ECEA,#101516);-webkit-font-smoothing:antialiased}
 button,input{font:inherit;color:inherit}
-svg.i{width:24px;height:24px;fill:currentColor;flex:none}
-#map{position:fixed;inset:0;z-index:0}
-.card{background:var(--card);border-radius:16px;box-shadow:var(--shadow)}
-.hint{margin:0;font-size:13px;color:var(--muted)}
-:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button{cursor:pointer}
+svg.i{width:22px;height:22px;fill:currentColor;flex:none}
+#map{position:fixed;inset:0;z-index:0;background:light-dark(#E8ECEA,#101516)}
+/* Quieter base map so the route stands out; a night version in dark mode. */
+.leaflet-tile-pane{filter:saturate(.45) contrast(.96) brightness(1.02)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .leaflet-tile-pane{filter:invert(.92) hue-rotate(180deg) saturate(.35) brightness(.9) contrast(.9)}}
+:root[data-theme=dark] .leaflet-tile-pane{filter:invert(.92) hue-rotate(180deg) saturate(.35) brightness(.9) contrast(.9)}
+.card{background:var(--raise);border-radius:20px;box-shadow:var(--sh2)}
+.hint{margin:0;font-size:13.5px;color:var(--muted)}
+:focus-visible{outline:2px solid var(--teal-2);outline-offset:2px}
 
-/* Floating column on the left (desktop) */
-#ui{position:fixed;z-index:1000;top:12px;left:12px;width:408px;max-height:calc(100% - 24px);display:flex;flex-direction:column;gap:10px;pointer-events:none}
+/* Left column on desktop */
+#ui{position:fixed;z-index:1000;top:16px;left:16px;width:400px;max-height:calc(100% - 32px);display:flex;flex-direction:column;gap:10px;pointer-events:none}
 #ui>*{pointer-events:auto}
 
 /* Search card */
-#top{padding:12px 12px 10px}
-.rows{display:flex;gap:8px;align-items:stretch}
-.pins{display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:15px 0 13px;width:22px}
-.pins .o{width:13px;height:13px;border:2.5px solid var(--muted);border-radius:50%}
-.pins .dots{flex:1;width:2px;margin:4px 0;background:radial-gradient(circle,var(--muted) 1.2px,transparent 1.5px) 0 0/2px 6px repeat-y}
-.pins svg{width:18px;height:18px;fill:var(--red)}
-.fields{flex:1;display:flex;flex-direction:column;gap:8px}
+#top{padding:14px}
+.brand{display:flex;align-items:center;gap:8px;margin:0 0 12px 2px;font-weight:700;font-size:15px;letter-spacing:-.01em}
+.brand .mark{width:26px;height:26px;border-radius:8px;background:var(--bluestone);display:grid;place-items:center}
+.brand .mark svg{width:16px;height:16px}
+.rows{display:flex;gap:6px;align-items:stretch}
+.pins{display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:17px 0 16px;width:20px}
+.pins .o{width:12px;height:12px;border:3px solid var(--teal);border-radius:50%}
+.pins .dots{flex:1;width:2px;margin:5px 0;background:radial-gradient(circle,var(--muted) 1px,transparent 1.4px) 0 0/2px 5px repeat-y;opacity:.7}
+.pins .d{width:12px;height:12px;border-radius:3px;background:var(--bluestone);outline:2px solid var(--raise)}
+:root[data-theme=dark] .pins .d{background:#E7ECEB}
+.fields{flex:1;display:flex;flex-direction:column;gap:6px}
 .field{position:relative}
-.field input{width:100%;height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:16px}
-.field input:focus{outline:none;border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
+.field input{width:100%;height:46px;padding:0 14px;border:1.5px solid transparent;border-radius:12px;background:var(--field);font-size:16px;text-overflow:ellipsis;transition:border-color .15s,background .15s}
+.field input::placeholder{color:var(--muted)}
+.field input:focus{outline:none;border-color:var(--teal);background:var(--raise)}
 .side{display:flex;align-items:center}
-.icon{width:44px;height:44px;display:grid;place-items:center;border:0;border-radius:50%;background:none;cursor:pointer;color:var(--muted)}
-.icon:hover{background:var(--hover)}
-.icon[aria-expanded=true]{color:var(--blue-ink);background:color-mix(in srgb,var(--blue) 12%,transparent)}
-.sugg{position:absolute;z-index:5;top:calc(100% + 4px);left:0;right:0;list-style:none;margin:0;padding:6px 0;background:var(--card);border-radius:8px;box-shadow:var(--shadow);max-height:300px;overflow:auto}
-.sugg li{display:flex;gap:12px;align-items:center;padding:10px 14px;cursor:pointer;font-size:14px}
+.icon{width:44px;height:44px;display:grid;place-items:center;border:0;border-radius:12px;background:none;color:var(--muted)}
+.icon:hover{background:var(--field);color:var(--ink)}
+.icon[aria-expanded=true]{color:var(--teal-ink);background:var(--tint)}
+.sugg{position:absolute;z-index:5;top:calc(100% + 6px);left:0;right:0;list-style:none;margin:0;padding:6px;background:var(--raise);border-radius:14px;box-shadow:var(--sh2);max-height:320px;overflow:auto}
+.sugg li{display:flex;gap:12px;align-items:center;padding:10px;border-radius:10px;cursor:pointer;font-size:14.5px}
 .sugg li svg{width:20px;height:20px;fill:var(--muted);flex:none}
-.sugg li:hover,.sugg li:focus{background:var(--hover);outline:none}
-.bar{display:flex;align-items:center;gap:4px;margin-top:10px;padding-left:30px}
-.chips{flex:1;display:flex;gap:5px;overflow-x:auto;scrollbar-width:none}
-.chips::-webkit-scrollbar{display:none}
-.chip{position:relative;flex:none;cursor:pointer}
+.sugg li:hover,.sugg li:focus{background:var(--field);outline:none}
+
+/* Route style: segmented control */
+.bar{display:flex;align-items:center;gap:6px;margin-top:10px}
+.chips{flex:1;display:grid;grid-template-columns:repeat(3,1fr);padding:3px;background:var(--field);border-radius:12px}
+.chip{position:relative;cursor:pointer}
 .chip input{position:absolute;opacity:0;pointer-events:none}
-.chip span{display:block;padding:6px 11px;border:1px solid var(--line);border-radius:999px;font-size:13.5px;font-weight:500;white-space:nowrap}
-.chip input:checked+span{background:color-mix(in srgb,var(--blue) 14%,var(--card));border-color:transparent;color:var(--blue-ink)}
-.chip input:focus-visible+span{outline:2px solid var(--blue);outline-offset:2px}
-.primary{background:var(--blue);color:#fff;border:0}
-.wide{display:block;width:calc(100% - 30px);margin:10px 0 0 30px;height:44px;border-radius:999px;font-weight:500;cursor:pointer}
+.chip span{display:block;padding:8px 4px;border-radius:9px;text-align:center;font-size:14px;font-weight:700;color:var(--muted);white-space:nowrap;transition:background .15s,color .15s}
+.chip input:checked+span{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px rgba(20,32,31,.16)}
+.chip input:focus-visible+span{outline:2px solid var(--teal-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 18px;border:0;border-radius:14px;background:var(--field);color:var(--ink);font-weight:700;font-size:15px;text-decoration:none;white-space:nowrap;transition:filter .15s,transform .1s}
+.btn:hover{filter:brightness(.97)}
+.btn:active{transform:scale(.98)}
+.btn.primary{background:var(--teal);color:#fff}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn svg.i{width:20px;height:20px}
+.btn.sm{min-height:38px;padding:0 14px;font-size:14px;border-radius:11px}
+#goBtn{width:100%;margin-top:12px}
 body.has-route #goBtn{display:none}
-#goBtn:disabled{opacity:.6}
 
-/* Options panel */
-#opts{margin:12px -12px -10px;padding:12px 16px 16px;border-top:1px solid var(--line);max-height:calc(100vh - 240px);max-height:calc(100dvh - 240px);overflow-y:auto;overscroll-behavior:contain}
-#opts h3{margin:6px 0 6px;font-size:14px;font-weight:500}
-#opts h3+.hint{margin-bottom:6px}
-.sw{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;cursor:pointer;font-size:14px}
-.sw input{appearance:none;width:36px;height:20px;border-radius:999px;background:var(--line);position:relative;flex:none;cursor:pointer;transition:background .15s}
-.sw input::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}
-.sw input:checked{background:var(--blue)}
-.sw input:checked::after{transform:translateX(16px)}
+/* Settings */
+#opts{margin:14px -14px -14px;padding:4px 18px 18px;border-top:1px solid var(--line);max-height:calc(100vh - 250px);max-height:calc(100dvh - 250px);overflow-y:auto;overscroll-behavior:contain}
+.opthead{display:none}
+#opts h3{margin:18px 0 4px;font-size:13.5px;font-weight:700;color:var(--teal-ink)}
+#opts h3+.hint{margin-bottom:4px}
+.group{border-radius:14px;background:var(--field);padding:2px 14px;margin-top:6px}
+.sw{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:50px;cursor:pointer;font-size:14.5px}
+.sw+.sw{border-top:1px solid var(--line)}
+.sw input{appearance:none;width:44px;height:26px;border-radius:999px;background:light-dark(#C9D1CF,#3A4747);position:relative;flex:none;cursor:pointer;transition:background .2s}
+.sw input::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s var(--ease)}
+.sw input:checked{background:var(--teal)}
+.sw input:checked::after{transform:translateX(18px)}
+.group+.hint,#opts .hint.note{margin-top:8px}
 .row2{display:flex;gap:8px;margin-top:10px}
-.pill{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--blue-ink);font-weight:500;font-size:14px;cursor:pointer;text-decoration:none;white-space:nowrap}
-.pill.primary{background:var(--blue);border-color:var(--blue);color:#fff}
-.pill svg.i{width:18px;height:18px}
-.row2 .pill{flex:1}
-.pill:disabled{opacity:.5;cursor:default}
+.row2 .btn{flex:1}
 
-/* Status toast */
-#status{align-self:flex-start;max-width:100%;background:#323232;color:#fff;border-radius:8px;padding:10px 14px;font-size:14px;box-shadow:var(--shadow)}
+/* Toast */
+#status{align-self:center;max-width:100%;background:var(--bluestone);color:#fff;border-radius:999px;padding:9px 16px;font-size:14px;font-weight:700;box-shadow:var(--sh1);animation:pop .25s var(--ease)}
 #status:empty{display:none}
-#status.err{background:var(--red)}
+#status.err{background:var(--red);border-radius:14px}
+@keyframes pop{from{opacity:0;transform:translateY(-6px)}}
 
-/* Route card (desktop: in the column; phone: bottom sheet) */
+/* Route card */
 #sheet{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 #handle{display:none}
-.sum{padding:16px 18px 4px;flex:none}
-.sum .big{font-size:22px;font-weight:500;color:var(--green)}
-.sum .big small{font-size:16px;color:var(--muted);font-weight:400;margin-left:6px}
-.sum .hint{margin-top:2px}
-#sTurns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.tag{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:500;background:var(--field);color:var(--muted)}
-.tag.good{background:color-mix(in srgb,var(--green) 14%,var(--card));color:var(--green)}
-.tag.warn{background:color-mix(in srgb,var(--amber) 22%,var(--card));color:light-dark(#8a5a00,#fdd663)}
-.acts{flex:none;display:flex;gap:8px;padding:10px 18px 12px;overflow-x:auto;scrollbar-width:none}
-.acts::-webkit-scrollbar{display:none}
+.sum{padding:18px 20px 4px;flex:none}
+.sumrow{display:flex;align-items:baseline;gap:10px}
+.big{flex:1;display:flex;align-items:baseline;gap:10px}
+#sTime{font:700 34px/1 var(--nums);color:var(--teal-ink);letter-spacing:-.01em}
+#sDist{font:600 20px/1 var(--nums);color:var(--muted)}
+.link{border:0;background:none;padding:6px 2px;color:var(--teal-ink);font-weight:700;font-size:14.5px}
+#sVia{margin-top:6px;font-size:14.5px;color:var(--ink)}
+/* Street mix ribbon: the route from start to finish, coloured by kind of road. */
+.ribbon{display:flex;height:8px;margin-top:12px;border-radius:4px;overflow:hidden}
+.ribbon i{display:block;min-width:2px;background:var(--q)}
+.ribbon i.m{background:var(--mid)}
+.ribbon i.b{background:var(--main)}
+.sum{--q:#5CC4AE;--mid:#8FA19E;--main:var(--bluestone)}
+:root[data-theme=dark] .sum{--main:#C9D4D2}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .sum{--main:#C9D4D2}}
+.legend{display:flex;gap:14px;margin-top:7px;font-size:12.5px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend span::before{content:"";width:8px;height:8px;border-radius:2px;background:var(--c)}
+#sTurns{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.tag{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;font-size:13px;font-weight:700;background:var(--field);color:var(--muted)}
+.tag::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.tag.good{background:var(--tint);color:var(--teal-ink)}
+.tag.warn{background:light-dark(#FBF0D6,#3A2F14);color:light-dark(#8A5A00,#F2C661)}
+.tag.cam{background:light-dark(#FBE5E3,#3A1D1B);color:light-dark(#A1261E,#F29A92)}
+.acts{flex:none;display:flex;gap:8px;padding:14px 20px 16px}
+.acts #startBtn{flex:1.3}
+.acts #gmapsBtn{flex:1}
+.acts #simBtn{width:46px;padding:0}
 .more{flex:1 1 auto;overflow-y:auto;min-height:0;border-top:1px solid var(--line)}
-#gmapsHint{padding:12px 18px 0}
-#steps{list-style:none;margin:6px 0 0;padding:0}
-#steps li{display:flex;gap:14px;align-items:flex-start;padding:10px 18px;cursor:pointer}
-#steps li:hover{background:var(--hover)}
-#steps li svg{width:22px;height:22px;fill:var(--muted);flex:none;margin-top:1px}
-#steps li div{flex:1;border-bottom:1px solid var(--line);padding-bottom:10px;font-size:14px}
-#steps li em{display:block;font-style:normal;font-size:12px;color:var(--muted);margin-top:2px}
-#steps li.cur{background:color-mix(in srgb,var(--blue) 10%,transparent)}
-#steps li.cur svg{fill:var(--blue-ink)}
-.foot{margin:0;padding:12px 18px 16px;font-size:11px;color:var(--muted)}
+#gmapsHint{margin:14px 20px 0;padding:10px 12px;border-radius:12px;background:var(--field);font-size:13px}
+#steps{list-style:none;margin:8px 0 0;padding:0}
+#steps li{display:flex;gap:14px;align-items:flex-start;padding:0 20px;cursor:pointer}
+#steps li:hover{background:var(--field)}
+#steps li svg{width:22px;height:22px;fill:var(--teal-ink);flex:none;margin-top:12px}
+#steps li div{flex:1;border-bottom:1px solid var(--line);padding:11px 0;font-size:14.5px}
+#steps li:last-child div{border-bottom:0}
+#steps li em{display:block;font-style:normal;font:600 14px var(--nums);color:var(--muted);margin-top:1px}
+#steps li.cur{background:var(--tint)}
+.foot{margin:0;padding:12px 20px 18px;font-size:11.5px;line-height:1.5;color:var(--muted)}
 
-/* Map buttons */
-.round{width:44px;height:44px;border-radius:50%;border:0;background:var(--card);color:var(--muted);box-shadow:var(--shadow);display:grid;place-items:center;cursor:pointer}
-.round:hover{color:var(--ink)}
-#fab{position:fixed;z-index:900;right:12px;bottom:110px;display:flex;flex-direction:column;gap:10px}
-#locBtn.on{color:var(--blue-ink)}
-.leaflet-bottomright .leaflet-control-zoom{margin:0 12px 24px 0;border:0;box-shadow:var(--shadow);border-radius:8px;overflow:hidden}
-.leaflet-control-zoom a{width:40px!important;height:40px!important;line-height:40px!important;color:var(--muted)!important;background:var(--card)!important;border-color:var(--line)!important;font:300 22px/40px Roboto,sans-serif!important}
-.leaflet-control-attribution{font-size:10px}
-.dest-pin{filter:drop-shadow(0 1px 1px rgba(0,0,0,.4))}
+/* Map buttons and markers */
+.round{width:46px;height:46px;border-radius:14px;border:0;background:var(--raise);color:var(--ink);box-shadow:var(--sh1);display:grid;place-items:center}
+.round:hover{color:var(--teal-ink)}
+#fab{position:fixed;z-index:900;right:16px;bottom:120px;display:flex;flex-direction:column;gap:10px}
+#locBtn.on{color:var(--teal-ink)}
+.leaflet-bottomright .leaflet-control-zoom{margin:0 16px 28px 0;border:0!important;box-shadow:var(--sh1);border-radius:14px;overflow:hidden}
+.leaflet-control-zoom a{width:46px!important;height:42px!important;line-height:42px!important;color:var(--ink)!important;background:var(--raise)!important;border-color:var(--line)!important;font:400 22px/42px "Atkinson Hyperlegible",sans-serif!important}
+.leaflet-control-attribution{font-size:10px;background:color-mix(in srgb,var(--raise) 75%,transparent)!important;color:var(--muted)!important}
+.leaflet-control-attribution a{color:inherit!important}
+.leaflet-tooltip{font:13px "Atkinson Hyperlegible",sans-serif;border-radius:8px;border:0;box-shadow:var(--sh1)}
+.dest-pin,.cam-ic{filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))}
 
-/* Navigation */
+/* Driving */
 #banner,#navbar,#recenterBtn{display:none}
 body.navigating #ui,body.navigating #fab,body.navigating .leaflet-control-zoom{display:none}
-body.navigating #banner{display:flex}
-body.navigating #navbar{display:flex}
+body.navigating #banner,body.navigating #navbar{display:flex}
 body.navigating #recenterBtn.show{display:flex}
-#banner{position:fixed;z-index:1100;top:calc(env(safe-area-inset-top,0px) + 10px);left:12px;right:12px;max-width:520px;margin:0 auto;gap:14px;align-items:center;padding:14px 18px;background:var(--green);color:#fff;border-radius:16px;box-shadow:var(--shadow)}
-#bIcon svg{width:44px;height:44px;fill:#fff}
-#bDist{font-size:26px;font-weight:700;line-height:1.1}
-#bText{font-size:18px;font-weight:500;line-height:1.25}
-#navbar{position:fixed;z-index:1100;left:0;right:0;bottom:0;align-items:center;gap:14px;padding:14px 18px max(14px,env(safe-area-inset-bottom));background:var(--card);border-radius:16px 16px 0 0;box-shadow:0 -2px 8px rgba(0,0,0,.15)}
-#navbar .round{box-shadow:none;background:var(--field);color:var(--ink)}
+#banner{position:fixed;z-index:1100;top:calc(env(safe-area-inset-top,0px) + 10px);left:10px;right:10px;max-width:520px;margin:0 auto;gap:14px;align-items:center;padding:14px 18px 14px 14px;background:var(--bluestone);color:#fff;border-radius:22px;box-shadow:var(--sh2)}
+#bIcon{width:60px;height:60px;border-radius:16px;background:var(--teal);display:grid;place-items:center;flex:none}
+#bIcon svg{width:40px;height:40px;fill:#fff}
+#bDist{font:700 36px/1 var(--nums);letter-spacing:-.01em}
+#bText{font-size:18px;font-weight:700;line-height:1.25;margin-top:3px;opacity:.92}
+#navbar{position:fixed;z-index:1100;left:0;right:0;bottom:0;flex-direction:column;padding:14px 18px max(16px,env(safe-area-inset-bottom));background:var(--raise);border-radius:24px 24px 0 0;box-shadow:0 -4px 24px rgba(20,32,31,.18)}
+.navrow{display:flex;align-items:center;gap:14px}
 .eta{flex:1}
-.eta b{display:block;font-size:22px;font-weight:500;color:var(--green)}
-.eta span{font-size:14px;color:var(--muted)}
-#recenterBtn{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);bottom:100px;gap:6px;align-items:center;height:44px;padding:0 18px;border-radius:999px;border:0;background:var(--card);color:var(--blue-ink);font-weight:500;box-shadow:var(--shadow);cursor:pointer}
+.eta b{display:block;font:700 30px/1.05 var(--nums);color:var(--teal-ink)}
+.eta span{font-size:14.5px;color:var(--muted)}
+#stopBtn{width:auto;padding:0 18px;gap:6px;display:flex;align-items:center;background:light-dark(#FBE5E3,#3A1D1B);color:light-dark(#A1261E,#F29A92);box-shadow:none;font-weight:700}
+#recenterBtn{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);bottom:calc(var(--navH,110px) + 14px);gap:6px;align-items:center;height:44px;padding:0 18px;border-radius:999px;border:0;background:var(--raise);color:var(--teal-ink);font-weight:700;box-shadow:var(--sh1)}
 
-/* Speed cameras and speed limit sign */
-.cam-ic{filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
-#camChip{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 112px);display:none;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--red);color:#fff;font-weight:500;font-size:14px;box-shadow:var(--shadow)}
-#camChip svg{width:18px;height:18px}
+/* Cameras and speed limit sign (Australian style: white plate, red ring) */
+#camChip{position:fixed;z-index:1100;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 112px);display:none;align-items:center;gap:8px;padding:7px 14px 7px 8px;border-radius:999px;background:var(--red);color:#fff;font-weight:700;font-size:14.5px;box-shadow:var(--sh1)}
+#camChip svg{width:22px;height:22px}
 body.navigating #camChip.show{display:flex}
-#limit{position:fixed;z-index:1100;left:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);width:60px;height:60px;border-radius:50%;background:#fff;border:6px solid #d32f2f;display:none;place-items:center;font:700 24px/1 Roboto,Arial,sans-serif;color:#111;box-shadow:var(--shadow)}
-#limit.def{opacity:.8;border-style:dashed}
+#limit{position:fixed;z-index:1100;left:14px;bottom:calc(var(--navH,110px) + 14px);width:58px;height:70px;border-radius:9px;background:#fff;border:1.5px solid #1B2423;display:none;place-items:center;box-shadow:var(--sh1);font:700 23px/1 var(--nums);color:#111}
+#limit::before{content:"";position:absolute;inset:6px 4px;border:5px solid #D3271C;border-radius:50%}
+#limit.def{opacity:.75}
 body.navigating #limit.show{display:grid}
 
-/* Simulation controls */
-#simbar{position:fixed;z-index:1100;left:12px;right:12px;max-width:520px;margin:0 auto;bottom:calc(env(safe-area-inset-bottom,0px) + 86px);display:none;align-items:center;gap:6px;flex-wrap:nowrap;padding:8px;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
+/* Simulation controls sit in the bottom panel */
+#simbar{display:none;align-items:center;gap:6px;margin:0 0 12px;padding:0 0 12px;border-bottom:1px solid var(--line)}
 body.navigating.simulating #simbar{display:flex}
-.simtag{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#fff;background:#5f6368;border-radius:6px;padding:3px 7px}
-.round.sm{width:40px;height:40px;box-shadow:none;background:var(--field);color:var(--ink)}
-.speeds{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
-.speeds button{border:0;background:none;min-width:34px;height:36px;font-weight:500;font-size:14px;color:var(--muted);cursor:pointer}
-.speeds button.on{background:color-mix(in srgb,var(--blue) 14%,var(--card));color:var(--blue-ink)}
-#simOff{min-height:36px;margin-left:auto;padding:0 12px}
-body.simulating #limit{bottom:calc(env(safe-area-inset-bottom,0px) + 150px)}
-body.simulating #recenterBtn{bottom:160px}
+.simtag{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:700;color:var(--teal-ink)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.simtag::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--teal-2);animation:blink 1.6s infinite}
+@keyframes blink{50%{opacity:.25}}
+.round.sm{width:38px;height:38px;border-radius:11px;box-shadow:none;background:var(--field)}
+.speeds{display:flex;padding:3px;background:var(--field);border-radius:11px;margin-left:auto}
+.speeds button{border:0;background:none;min-width:34px;height:32px;border-radius:8px;font:600 15px var(--nums);color:var(--muted)}
+.speeds button.on{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px rgba(20,32,31,.16)}
 
-/* Phone layout: search card on top, route card as a bottom sheet */
+/* Phone: search card on top, route card as a bottom sheet, settings full screen */
 @media (max-width:760px){
   #ui{top:0;left:0;right:0;width:auto;max-height:none;padding:max(8px,env(safe-area-inset-top)) 8px 0;gap:8px}
-  #top{border-radius:14px;padding:10px 8px 8px}
-  #status{align-self:center}
-  #sheet{position:fixed;left:0;right:0;bottom:0;border-radius:16px 16px 0 0;max-height:78vh;padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -2px 10px rgba(0,0,0,.18)}
-  #handle{display:block;align-self:stretch;height:22px;border:0;background:none;cursor:grab;padding:0}
-  #handle span{display:block;width:36px;height:4px;border-radius:2px;background:var(--line);margin:8px auto 0}
-  .sum{padding-top:2px}
+  #top{border-radius:20px;padding:10px}
+  .brand{display:none}
+  .field input{height:44px}
+  .pins{padding:16px 0 15px}
+  #sheet{position:fixed;left:0;right:0;bottom:0;border-radius:24px 24px 0 0;max-height:80vh;padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -4px 24px rgba(20,32,31,.18)}
+  #handle{display:block;align-self:stretch;height:20px;border:0;background:none;cursor:grab;padding:0}
+  #handle span{display:block;width:38px;height:5px;border-radius:3px;background:var(--line);margin:8px auto 0}
+  .sum{padding-top:4px}
   #sheet:not(.open) .more{display:none}
   .leaflet-control-zoom{display:none}
-  #fab{bottom:calc(var(--sheetH) + 14px)}
+  #fab{right:10px;bottom:calc(var(--sheetH) + 12px)}
+  body.opts-open #opts{position:fixed;inset:0;z-index:2000;margin:0;max-height:none;border:0;background:var(--bg);padding:0 18px calc(24px + env(safe-area-inset-bottom));animation:up .28s var(--ease)}
+  body.opts-open #sheet,body.opts-open #fab{display:none}
+  body.opts-open .opthead{display:flex;position:sticky;top:0;z-index:1;align-items:center;justify-content:space-between;margin:0 -18px;padding:max(14px,env(safe-area-inset-top)) 18px 10px;background:var(--bg)}
+  .opthead h2{margin:0;font-size:22px;font-weight:700}
 }
+@media (min-width:761px){#navbar{left:50%;right:auto;width:520px;transform:translateX(-50%);bottom:16px;border-radius:24px;padding-bottom:16px;box-shadow:var(--sh2)}#limit{bottom:30px;left:24px}}
+@keyframes up{from{transform:translateY(24px);opacity:0}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -184,12 +239,13 @@ body.simulating #recenterBtn{bottom:160px}
 
 <div id="ui">
   <section id="top" class="card">
+    <div class="brand"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#5CC4AE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M5 20V13h7V6h7"/></svg></span>Backstreet</div>
     <form id="routeForm" autocomplete="off">
       <div class="rows">
-        <div class="pins" aria-hidden="true"><span class="o"></span><span class="dots"></span><svg viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg></div>
+        <div class="pins" aria-hidden="true"><span class="o"></span><span class="dots"></span><span class="d"></span></div>
         <div class="fields">
           <div class="field"><input type="text" id="from" placeholder="Your location" aria-label="Start"><ul class="sugg" id="fromList" hidden></ul></div>
-          <div class="field"><input type="text" id="to" placeholder="Choose destination, or tap the map" aria-label="Destination"><ul class="sugg" id="toList" hidden></ul></div>
+          <div class="field"><input type="text" id="to" placeholder="Where to? Search or tap the map" aria-label="Destination"><ul class="sugg" id="toList" hidden></ul></div>
         </div>
         <div class="side">
           <button type="button" class="icon" id="swapBtn" title="Swap start and destination" aria-label="Swap start and destination"><svg class="i" viewBox="0 0 24 24"><path d="M16 17.01V10h-2v7.01h-3L15 21l4-3.99h-3zM9 3 5 6.99h3V14h2V6.99h3L9 3z"/></svg></button>
@@ -201,36 +257,41 @@ body.simulating #recenterBtn{bottom:160px}
           <label class="chip"><input type="radio" name="mode" value="prefer"><span>Back streets</span></label>
           <label class="chip"><input type="radio" name="mode" value="strict" checked><span>Quietest</span></label>
         </div>
-        <button type="button" class="icon" id="optBtn" title="Route options" aria-label="Route options" aria-expanded="false" aria-controls="opts"><svg class="i" viewBox="0 0 24 24"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></button>
+        <button type="button" class="icon" id="optBtn" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="opts"><svg class="i" viewBox="0 0 24 24"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></button>
       </div>
-      <button type="submit" class="primary wide" id="goBtn">Directions</button>
+      <button type="submit" class="btn primary" id="goBtn">Find route</button>
     </form>
 
     <div id="opts" hidden>
+      <div class="opthead"><h2>Settings</h2><button type="button" class="btn sm" id="optDone">Done</button></div>
       <h3>Route style</h3>
       <p class="hint" id="modeHint"></p>
-      <h3 style="margin-top:14px">Rules</h3>
-      <label class="sw"><span>Avoid right turns onto main roads without lights</span><input type="checkbox" id="rRight" checked></label>
-      <label class="sw"><span>Avoid crossing main roads without lights</span><input type="checkbox" id="rCross" checked></label>
-      <label class="sw"><span>Fewer turns</span><input type="checkbox" id="rTurns"></label>
-      <label class="sw"><span>Spoken directions</span><input type="checkbox" id="voice" checked></label>
-      <p class="hint">Always on: no U-turns (except at dead ends) and turn bans mapped in OpenStreetMap.</p>
-      <h3 style="margin-top:14px">Speed cameras</h3>
-      <label class="sw"><span>Show speed cameras on the map</span><input type="checkbox" id="rCams" checked></label>
-      <label class="sw"><span>Warn me about cameras on my route</span><input type="checkbox" id="rCamWarn" checked></label>
-      <p class="hint" id="camInfo">Fixed cameras from the Victorian Government's official list. Mobile cameras can't be shown.</p>
-      <h3 style="margin-top:14px">Melbourne offline pack</h3>
+      <h3>Rules</h3>
+      <div class="group">
+        <label class="sw"><span>Avoid right turns onto main roads without lights</span><input type="checkbox" id="rRight" checked></label>
+        <label class="sw"><span>Avoid crossing main roads without lights</span><input type="checkbox" id="rCross" checked></label>
+        <label class="sw"><span>Fewer turns</span><input type="checkbox" id="rTurns"></label>
+      </div>
+      <p class="hint note">Always on: no U-turns (except at dead ends) and turn bans mapped in OpenStreetMap.</p>
+      <h3>Driving</h3>
+      <div class="group">
+        <label class="sw"><span>Spoken directions</span><input type="checkbox" id="voice" checked></label>
+        <label class="sw"><span>Show speed cameras on the map</span><input type="checkbox" id="rCams" checked></label>
+        <label class="sw"><span>Warn me about cameras on my route</span><input type="checkbox" id="rCamWarn" checked></label>
+      </div>
+      <p class="hint note" id="camInfo">Fixed cameras from the Victorian Government's official list. Mobile cameras can't be shown.</p>
+      <h3>Melbourne offline pack</h3>
       <p class="hint">Streets for everywhere within 100 km of the GPO, saved on this device.</p>
       <p class="hint" id="packInfo" style="margin-top:4px"></p>
       <div class="row2">
-        <button type="button" class="pill primary" id="packBtn">Download offline pack</button>
-        <button type="button" class="pill" id="packStop" hidden>Stop</button>
+        <button type="button" class="btn primary sm" id="packBtn">Download offline pack</button>
+        <button type="button" class="btn sm" id="packStop" hidden>Stop</button>
       </div>
-      <h3 style="margin-top:14px">Street data</h3>
+      <h3>Street data</h3>
       <p class="hint" id="dataInfo"></p>
       <div class="row2">
-        <button type="button" class="pill" id="saveViewBtn">Save visible area</button>
-        <button type="button" class="pill" id="refreshBtn">Update this trip</button>
+        <button type="button" class="btn sm" id="saveViewBtn">Save visible area</button>
+        <button type="button" class="btn sm" id="refreshBtn">Update this trip</button>
       </div>
     </div>
   </section>
@@ -240,15 +301,16 @@ body.simulating #recenterBtn{bottom:160px}
   <section id="sheet" class="card" hidden>
     <button type="button" id="handle" aria-label="Show or hide directions" aria-expanded="false"><span></span></button>
     <div class="sum">
-      <div class="big" id="sTime"></div>
+      <div class="sumrow"><div class="big"><span id="sTime"></span><span id="sDist"></span></div><button type="button" class="link" id="stepsBtn">Steps</button></div>
       <p class="hint" id="sVia"></p>
+      <div class="ribbon" id="sRibbon" aria-hidden="true"></div>
+      <div class="legend" id="sLegend"></div>
       <div id="sTurns"></div>
     </div>
     <div class="acts">
-      <a class="pill primary" id="gmapsBtn" href="#" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24"><path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>Google Maps</a>
-      <button type="button" class="pill" id="startBtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>Start</button>
-      <button type="button" class="pill" id="simBtn">Simulate</button>
-      <button type="button" class="pill" id="stepsBtn">Steps</button>
+      <button type="button" class="btn primary" id="startBtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>Start</button>
+      <a class="btn" id="gmapsBtn" href="#" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg>Google Maps</a>
+      <button type="button" class="btn" id="simBtn" title="Simulate the drive" aria-label="Simulate the drive"><svg class="i" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
     </div>
     <div class="more">
       <p class="hint" id="gmapsHint"></p>
@@ -266,20 +328,22 @@ body.simulating #recenterBtn{bottom:160px}
   <div id="bIcon"></div>
   <div><div id="bDist"></div><div id="bText"></div></div>
 </div>
-<div id="camChip" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="10" rx="2" fill="#fff"/><rect x="9" y="5.5" width="6" height="3" rx="1" fill="#fff"/><circle cx="12" cy="13" r="2.8" fill="#d93025"/></svg><span id="camTxt"></span></div>
+<div id="camChip" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#fff"/><rect x="6" y="9" width="12" height="7.5" rx="1.5" fill="#C8352B"/><rect x="9.5" y="7" width="5" height="2.5" rx=".8" fill="#C8352B"/><circle cx="12" cy="12.7" r="2.1" fill="#fff"/></svg><span id="camTxt"></span></div>
 <div id="limit" title="Speed limit"></div>
 <button type="button" id="recenterBtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>Re-centre</button>
-<div id="simbar" role="group" aria-label="Simulation controls">
-  <span class="simtag" title="Simulation">Sim</span>
-  <button type="button" class="round sm" id="simPause" aria-label="Pause simulation"><svg class="i" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>
-  <div class="speeds" role="radiogroup" aria-label="Simulation speed">
-    <button type="button" data-x="1">1×</button><button type="button" data-x="2">2×</button><button type="button" data-x="4" class="on">4×</button><button type="button" data-x="8">8×</button>
-  </div>
-  <button type="button" class="pill" id="simOff">Off route</button>
-</div>
 <div id="navbar">
-  <button type="button" class="round" id="stopBtn" title="Exit navigation" aria-label="Exit navigation"><svg class="i" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
-  <div class="eta"><b id="nTime"></b><span id="nInfo"></span></div>
+  <div id="simbar" role="group" aria-label="Simulation controls">
+    <span class="simtag" title="Simulating"><span class="sr">Simulating</span></span>
+    <button type="button" class="round sm" id="simPause" aria-label="Pause simulation"><svg class="i" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>
+    <button type="button" class="btn sm" id="simOff">Off route</button>
+    <div class="speeds" role="radiogroup" aria-label="Simulation speed">
+      <button type="button" data-x="1">1×</button><button type="button" data-x="2">2×</button><button type="button" data-x="4" class="on">4×</button><button type="button" data-x="8">8×</button>
+    </div>
+  </div>
+  <div class="navrow">
+    <div class="eta"><b id="nTime"></b><span id="nInfo"></span></div>
+    <button type="button" class="round" id="stopBtn" title="Exit navigation" aria-label="Exit navigation"><svg class="i" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>Exit</button>
+  </div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -861,14 +925,14 @@ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_M
 let fromPt = null, toPt = null, graph = null, route = null, nav = null;
 const layers = {};
 const destIcon = L.divIcon({ className: 'dest-pin', iconSize: [30, 40], iconAnchor: [15, 38],
-  html: '<svg viewBox="0 0 24 32" width="30" height="40"><path d="M12 0C5.4 0 0 5.2 0 11.7 0 20.5 12 32 12 32s12-11.5 12-20.3C24 5.2 18.6 0 12 0z" fill="#ea4335"/><circle cx="12" cy="11.5" r="4.5" fill="#a50e0e"/></svg>' });
+  html: '<svg viewBox="0 0 24 32" width="30" height="40"><path d="M12 0C5.4 0 0 5.2 0 11.7 0 20.5 12 32 12 32s12-11.5 12-20.3C24 5.2 18.6 0 12 0z" fill="#24302F" stroke="#fff" stroke-width="1.5"/><rect x="8" y="7.5" width="8" height="8" rx="1.5" fill="#5CC4AE"/></svg>' });
 
 function setPoint(which, pt) {
   const key = which === 'from' ? 'from' : 'to';
   if (layers[key]) map.removeLayer(layers[key]);
   if (which === 'from') fromPt = pt; else toPt = pt;
   if (pt) layers[key] = which === 'from'
-    ? L.circleMarker([pt.lat, pt.lon], { radius: 7, weight: 3, color: '#3c4043', fillColor: '#fff', fillOpacity: 1 }).addTo(map).bindTooltip('Start')
+    ? L.circleMarker([pt.lat, pt.lon], { radius: 7, weight: 4, color: '#0E7C6B', fillColor: '#fff', fillOpacity: 1 }).addTo(map).bindTooltip('Start')
     : L.marker([pt.lat, pt.lon], { icon: destIcon, keyboard: false }).addTo(map).bindTooltip('Destination');
   save();
 }
@@ -1006,10 +1070,10 @@ map.on('dragstart', () => {
 let cameras = [];
 const camLayer = L.layerGroup();
 const CAM_LABEL = { I: 'Intersection camera (speed and red light)', H: 'Highway speed camera', F: 'Freeway speed camera', P: 'Point-to-point (average speed) camera' };
-const camIcon = t => L.divIcon({ className: 'cam-ic', iconSize: [22, 22], iconAnchor: [11, 11],
-  html: `<svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="12" r="11" fill="${t === 'P' ? '#7b1fa2' : '#d93025'}" stroke="#fff" stroke-width="2"/><rect x="6" y="9" width="12" height="7.5" rx="1.5" fill="#fff"/><rect x="9.5" y="7" width="5" height="2.5" rx=".8" fill="#fff"/><circle cx="12" cy="12.7" r="2.1" fill="${t === 'P' ? '#7b1fa2' : '#d93025'}"/></svg>` });
+const camIcon = t => L.divIcon({ className: 'cam-ic', iconSize: [18, 18], iconAnchor: [9, 9],
+  html: `<svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="11" fill="${t === 'P' ? '#6B3FA0' : '#C8352B'}" stroke="#fff" stroke-width="2"/><rect x="6" y="9" width="12" height="7.5" rx="1.5" fill="#fff"/><rect x="9.5" y="7" width="5" height="2.5" rx=".8" fill="#fff"/><circle cx="12" cy="12.7" r="2.1" fill="${t === 'P' ? '#6B3FA0' : '#C8352B'}"/></svg>` });
 function updateCamLayer() {
-  const want = $('rCams').checked && map.getZoom() >= 11 && cameras.length;
+  const want = $('rCams').checked && map.getZoom() >= 13 && cameras.length;
   if (want && !map.hasLayer(camLayer)) camLayer.addTo(map);
   if (!want && map.hasLayer(camLayer)) map.removeLayer(camLayer);
 }
@@ -1048,11 +1112,13 @@ $('swapBtn').addEventListener('click', () => {
   if (readyToRoute() && route) $('routeForm').requestSubmit();
   else document.body.classList.remove('has-route');
 });
-$('optBtn').addEventListener('click', () => {
-  const open = $('opts').hidden;
+function setOpts(open) {
   $('opts').hidden = !open;
   $('optBtn').setAttribute('aria-expanded', String(open));
-});
+  document.body.classList.toggle('opts-open', open);
+}
+$('optBtn').addEventListener('click', () => setOpts($('opts').hidden));
+$('optDone').addEventListener('click', () => setOpts(false));
 
 // ---------- Street data (Overpass API, free OpenStreetMap download) ----------
 // Lean request: drivable roads with their names/tags, bare coordinates for points,
@@ -1268,8 +1334,8 @@ async function computeRoute(a, b, mode) {
 // ---------- Showing a route ----------
 function drawRoute(r, fit = true) {
   if (layers.line) { map.removeLayer(layers.line); map.removeLayer(layers.casing); }
-  layers.casing = L.polyline(r.pts, { color: '#1967d2', weight: 10, opacity: 1, lineJoin: 'round' }).addTo(map);
-  layers.line = L.polyline(r.pts, { color: '#4285f4', weight: 6, lineJoin: 'round' }).addTo(map);
+  layers.casing = L.polyline(r.pts, { color: '#0A5A4E', weight: 11, opacity: 1, lineJoin: 'round', lineCap: 'round' }).addTo(map);
+  layers.line = L.polyline(r.pts, { color: '#14A08A', weight: 7, lineJoin: 'round', lineCap: 'round' }).addTo(map);
   if (fit) {
     // Keep the route clear of the floating cards.
     const opts = isPhone()
@@ -1304,13 +1370,32 @@ function renderRoute(r) {
   document.body.classList.add('has-route');
   $('sheet').hidden = false;
   const via = mainRoadOf(r);
-  $('sTime').innerHTML = '';
-  $('sTime').append(fmtTime(r.secs), Object.assign(document.createElement('small'), { textContent: `(${fmt(r.total)})` }));
-  $('sVia').textContent = `${via ? `via ${via} · ` : ''}${Math.round(100 * r.mainLen / r.total)}% on main roads`;
+  $('sTime').textContent = fmtTime(r.secs);
+  $('sDist').textContent = fmt(r.total);
+  $('sVia').textContent = via ? `Mostly via ${via}` : '';
+  // Street mix ribbon: each stretch of the route, coloured by kind of road.
+  const kind = c => (c === 'tertiary' ? 'm' : ['secondary', 'primary', 'trunk', 'motorway'].includes(c) ? 'b' : 'q');
+  const sum = { q: 0, m: 0, b: 0 };
+  $('sRibbon').innerHTML = '';
+  let prev = null;
+  for (const s of r.steps) {
+    if (!s.len) continue;
+    const k = kind(s.cls); sum[k] += s.len;
+    if (prev && prev.k === k) { prev.len += s.len; prev.el.style.flexGrow = prev.len; continue; }
+    const el = document.createElement('i'); el.className = k; el.style.flexGrow = s.len;
+    $('sRibbon').append(el); prev = { k, len: s.len, el };
+  }
+  const tot = sum.q + sum.m + sum.b || 1, pc = v => Math.round(100 * v / tot);
+  $('sLegend').innerHTML = '';
+  for (const [k, c, label] of [['q', 'var(--q)', 'Quiet streets'], ['m', 'var(--mid)', 'Collector roads'], ['b', 'var(--main)', 'Main roads']]) {
+    if (!sum[k]) continue;
+    const el = document.createElement('span'); el.style.setProperty('--c', c); el.textContent = `${label} ${pc(sum[k])}%`;
+    $('sLegend').append(el);
+  }
   const T = r.turns, tags = [];
   tags.push([T.rightOnto === 0 ? 'good' : 'warn', T.rightOnto === 0 ? 'No right turns onto main roads without lights' : `${T.rightOnto} right turn${T.rightOnto > 1 ? 's' : ''} onto main roads without lights`]);
   if (T.crossMain) tags.push(['warn', `${T.crossMain} main-road crossing${T.crossMain > 1 ? 's' : ''} without lights`]);
-  if (r.cams?.length) tags.push(['', `${r.cams.length} speed camera${r.cams.length > 1 ? 's' : ''} on route`]);
+  if (r.cams?.length) tags.push(['cam', `${r.cams.length} speed camera${r.cams.length > 1 ? 's' : ''} on route`]);
   $('sTurns').innerHTML = '';
   for (const [k, txt] of tags) $('sTurns').append(Object.assign(document.createElement('span'), { className: `tag ${k}`, textContent: txt }));
 
@@ -1352,6 +1437,7 @@ $('stepsBtn').addEventListener('click', () => setSheet(!$('sheet').classList.con
     if (dy < -30) setSheet(true); else if (dy > 30) setSheet(false);
   });
 }
+new ResizeObserver(() => document.documentElement.style.setProperty('--navH', $('navbar').offsetHeight + 'px')).observe($('navbar'));
 const sheetObs = new ResizeObserver(() => document.documentElement.style.setProperty('--sheetH', ($('sheet').hidden ? 0 : $('sheet').offsetHeight) + 'px'));
 sheetObs.observe($('sheet'));
 
