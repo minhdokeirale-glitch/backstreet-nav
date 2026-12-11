@@ -529,66 +529,102 @@ function pointAt(route, along) {
 // (Weight = time relative to 90 km/h, so every weight is >= 1 and A* stays exact.)
 WEIGHTS.fastest = Object.fromEntries(Object.entries(SPEED).map(([k, v]) => [k, 90 / v]));
 
-// Greedy optimiser: predict Google's route, find the longest stretch where it leaves ours,
-// pin a waypoint in the middle of that stretch, re-predict through the waypoints, repeat.
-// Returns path indices for the waypoints and the share of our route the prediction follows.
+// Pick up to `max` waypoints (as indices into our path) so that Google's predicted route,
+// forced through them, follows ours as much as possible. Steps:
+//  1. Greedy: try several spots in the biggest mismatched stretches, keep the best one, repeat.
+//  2. Nudge: try moving each waypoint within its gap; keep moves that help.
+//  3. Prune: drop waypoints that don't help.
+//  4. Never worse than plain even spacing: keep whichever scores higher.
 function optimiseWaypoints(G, res, route, max = 9) {
-  const path = res.path, cum = route.cum, s = path[0], t = path[path.length - 1];
-  const legCache = new Map();
+  const path = res.path, cum = route.cum, n = path.length, total = route.total || 1;
+  const legs = new Map();
   const leg = (a, b) => {
     const key = a + '>' + b;
-    if (!legCache.has(key)) { const r = a === b ? { edges: [] } : astar(G, a, b, 'fastest', {}); legCache.set(key, r ? r.edges : null); }
-    return legCache.get(key);
+    if (!legs.has(key)) { const r = a === b ? { edges: [] } : astar(G, a, b, 'fastest', {}); legs.set(key, r ? r.edges : null); }
+    return legs.get(key);
   };
-  const chosen = [];
-  let coverage = 0;
-  for (;;) {
-    const order = [...chosen].sort((x, y) => x - y);
-    const nodes = [s, ...order.map(i => path[i]), t];
+  // Score a set of waypoints: share of our route the prediction drives, plus the mismatched stretches.
+  const score = idx => {
+    const order = [...idx].sort((x, y) => x - y);
+    const nodes = [path[0], ...order.map(i => path[i]), path[n - 1]];
     const used = new Set();
-    let ok = true;
     for (let i = 1; i < nodes.length; i++) {
       const edges = leg(nodes[i - 1], nodes[i]);
-      if (!edges) { ok = false; break; }
+      if (!edges) return { cov: -1, runs: [] };
       for (const e of edges) used.add(G.eFrom[e] + '>' + G.eTo[e]);
     }
-    if (!ok) { chosen.pop(); break; } // a waypoint Google couldn't route through: drop it
-    // Walk our route: which segments does the prediction also drive?
-    let matched = 0, runStart = -1;
+    let m = 0, rs = -1;
     const runs = [];
-    for (let k = 1; k < path.length; k++) {
-      if (used.has(path[k - 1] + '>' + path[k])) {
-        matched += cum[k] - cum[k - 1];
-        if (runStart >= 0) { runs.push([runStart, k - 1]); runStart = -1; }
-      } else if (runStart < 0) runStart = k - 1;
+    for (let k = 1; k < n; k++) {
+      if (used.has(path[k - 1] + '>' + path[k])) { m += cum[k] - cum[k - 1]; if (rs >= 0) { runs.push([rs, k - 1]); rs = -1; } }
+      else if (rs < 0) rs = k - 1;
     }
-    if (runStart >= 0) runs.push([runStart, path.length - 1]);
-    coverage = route.total ? matched / route.total : 1;
-    if (chosen.length >= max || !runs.length) break;
-    // Split mismatched stretches at existing waypoints, so we fill the biggest gap
-    // instead of re-picking a spot Google already passes through (on a parallel street).
-    let best = null, bl = 0;
-    for (const [a, b] of runs) {
-      const cuts = [a, ...chosen.filter(i => i > a && i < b).sort((x, y) => x - y), b];
-      for (let i = 1; i < cuts.length; i++) {
-        const L = cum[cuts[i]] - cum[cuts[i - 1]];
-        if (L > bl) { bl = L; best = [cuts[i - 1], cuts[i]]; }
-      }
-    }
-    if (bl < 100) break; // what's left is too small to matter
-    // Middle of the stretch, preferring a mid-street point (not a junction) so Google
-    // snaps the waypoint onto the right road.
-    const mid = (cum[best[0]] + cum[best[1]]) / 2;
+    if (rs >= 0) runs.push([rs, n - 1]);
+    return { cov: m / total, runs };
+  };
+  // Nearest path point to a distance, inside (a, b), preferring mid-street points over junctions
+  // so Google snaps the waypoint onto the right road.
+  const snap = (a, b, target) => {
     let pick = -1, pd = Infinity;
-    for (let k = Math.max(1, best[0] + 1); k <= Math.min(path.length - 2, best[1] - 1); k++) {
-      const d = Math.abs(cum[k] - mid) + (G.deg[path[k]] > 2 ? 60 : 0);
+    for (let k = Math.max(1, a + 1); k <= Math.min(n - 2, b - 1); k++) {
+      const d = Math.abs(cum[k] - target) + (G.deg[path[k]] > 2 ? 60 : 0);
       if (d < pd) { pd = d; pick = k; }
     }
-    if (pick < 0 || chosen.includes(pick)) break;
-    chosen.push(pick);
+    return pick;
+  };
+  const sorted = a => [...a].sort((x, y) => x - y);
+
+  // 1. Greedy
+  let chosen = [], cur = score(chosen);
+  while (chosen.length < max && cur.runs.length) {
+    const gaps = [];
+    for (const [a, b] of cur.runs) {
+      const cuts = [a, ...sorted(chosen.filter(i => i > a && i < b)), b];
+      for (let i = 1; i < cuts.length; i++) gaps.push([cuts[i - 1], cuts[i], cum[cuts[i]] - cum[cuts[i - 1]]]);
+    }
+    const top = gaps.filter(g => g[2] >= 100).sort((x, y) => y[2] - x[2]).slice(0, 4);
+    if (!top.length) break;
+    let best = null;
+    for (const [a, b, L] of top) for (const f of [0.25, 0.5, 0.75]) {
+      const k = snap(a, b, cum[a] + f * L);
+      if (k < 0 || chosen.includes(k)) continue;
+      const r = score([...chosen, k]);
+      if (!best || r.cov > best.r.cov) best = { k, r };
+    }
+    if (!best) break;
+    chosen.push(best.k); cur = best.r; // added even without gain: in grids it can unlock later gains
   }
-  chosen.sort((x, y) => x - y);
-  return { idx: chosen, coverage };
+
+  // 2. Nudge each waypoint within the gap between its neighbours
+  chosen = sorted(chosen);
+  for (let i = 0; i < chosen.length; i++) {
+    const lo = i ? chosen[i - 1] : 0, hi = i < chosen.length - 1 ? chosen[i + 1] : n - 1;
+    for (const f of [0.2, 0.35, 0.5, 0.65, 0.8]) {
+      const k = snap(lo, hi, cum[lo] + f * (cum[hi] - cum[lo]));
+      if (k < 0 || chosen.includes(k)) continue;
+      const trial = chosen.slice(); trial[i] = k;
+      const r = score(trial);
+      if (r.cov > cur.cov + 1e-6) { chosen = trial; cur = r; }
+    }
+    chosen = sorted(chosen);
+  }
+
+  // 3. Prune waypoints that add (almost) nothing
+  for (let i = chosen.length - 1; i >= 0; i--) {
+    const trial = chosen.filter((_, j) => j !== i);
+    const r = score(trial);
+    if (r.cov >= cur.cov - 0.005) { chosen = trial; cur = r; }
+  }
+
+  // 4. Compare with plain even spacing (the old method) and keep the better set
+  if (total > 800) {
+    const want = Math.min(max, Math.max(1, Math.round(total / 1500)));
+    const even = [];
+    for (let i = 0; i < want; i++) { const k = snap(0, n - 1, 300 + (i + 0.5) * (total - 600) / want); if (k > 0 && !even.includes(k)) even.push(k); }
+    const r = score(even);
+    if (r.cov > cur.cov) { chosen = sorted(even); cur = r; }
+  }
+  return { idx: sorted(chosen), coverage: Math.max(0, cur.cov) };
 }
 
 if (typeof module !== 'undefined') module.exports = { dist, bearing, buildGraph, nearestNode, astar, buildRoute, project, pointAt, turnInfo, optimiseWaypoints, WEIGHTS };
