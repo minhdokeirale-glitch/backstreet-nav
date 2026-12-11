@@ -80,7 +80,11 @@ svg.i{width:22px;height:22px;fill:currentColor;flex:none}
 .chips{flex:1;display:grid;grid-template-columns:repeat(3,1fr);padding:3px;background:var(--field);border-radius:12px}
 .chip{position:relative;cursor:pointer}
 .chip input{position:absolute;opacity:0;pointer-events:none}
-.chip span{display:block;padding:8px 4px;border-radius:9px;text-align:center;font-size:14px;font-weight:700;color:var(--muted);white-space:nowrap;transition:background .15s,color .15s}
+.chip span{display:flex;flex-direction:column;align-items:center;gap:1px;padding:8px 4px;border-radius:9px;text-align:center;font-size:14px;font-weight:700;color:var(--muted);white-space:nowrap;transition:background .15s,color .15s}
+.chip b{font-weight:700}
+.chip small{font:600 14px/1 var(--nums);color:var(--muted)}
+.chip small:empty,body:not(.has-route) .chip small{display:none}
+.chip input:checked+span small{color:var(--teal-ink)}
 .chip input:checked+span{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px rgba(20,32,31,.16)}
 .chip input:focus-visible+span{outline:2px solid var(--teal-2)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 18px;border:0;border-radius:14px;background:var(--field);color:var(--ink);font-weight:700;font-size:15px;text-decoration:none;white-space:nowrap;transition:filter .15s,transform .1s}
@@ -270,9 +274,9 @@ body.navigating.view3d .leaflet-control-attribution{display:none}
       </div>
       <div class="bar">
         <div class="chips" role="radiogroup" aria-label="Route style">
-          <label class="chip"><input type="radio" name="mode" value="shortest"><span>Shortest</span></label>
-          <label class="chip"><input type="radio" name="mode" value="prefer"><span>Back streets</span></label>
-          <label class="chip"><input type="radio" name="mode" value="strict" checked><span>Quietest</span></label>
+          <label class="chip"><input type="radio" name="mode" value="fastest" id="mode1" checked><span><b id="mode1Name">Fastest</b><small id="t-fastest"></small></span></label>
+          <label class="chip"><input type="radio" name="mode" value="prefer"><span><b>Balanced</b><small id="t-prefer"></small></span></label>
+          <label class="chip"><input type="radio" name="mode" value="strict"><span><b>Backstreets</b><small id="t-strict"></small></span></label>
         </div>
         <button type="button" class="icon" id="optBtn" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="opts"><svg class="i" viewBox="0 0 24 24"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></button>
       </div>
@@ -288,7 +292,10 @@ body.navigating.view3d .leaflet-control-attribution{display:none}
         <label class="sw"><span>Avoid right turns onto main roads without lights</span><input type="checkbox" id="rRight" checked></label>
         <label class="sw"><span>Avoid crossing main roads without lights</span><input type="checkbox" id="rCross" checked></label>
         <label class="sw"><span>Fewer turns</span><input type="checkbox" id="rTurns"></label>
+        <label class="sw"><span>Avoid toll roads</span><input type="checkbox" id="rTolls" checked></label>
+        <label class="sw"><span>First button plans the shortest distance instead of the fastest</span><input type="checkbox" id="rShortest"></label>
       </div>
+      <p class="hint note" id="tollInfo"></p>
       <p class="hint note">Always on: no U-turns (except at dead ends) and turn bans mapped in OpenStreetMap.</p>
       <h3>Driving</h3>
       <div class="group">
@@ -560,7 +567,8 @@ function turnInfo(G, e1, e2) {
 const RULE_COST = { rightOnto: 3000, crossMain: 2500, turn: 60, deadEndUturn: 100 };
 // Back-street modes make main roads cost up to 30x, so rule penalties must grow too,
 // or the router would rather take a dangerous turn than drive a few metres of main road.
-const RULE_SCALE = { shortest: 1, prefer: 4, strict: 15 };
+const RULE_SCALE = { shortest: 1, fastest: 1, prefer: 4, strict: 15 };
+const TOLL_FACTOR = 25; // toll roads cost 25x, so they're used only when there's no sensible way around
 function turnCost(info, rules) {
   if (info.kind === 'bend' || info.rb) return 0;
   let c = 0;
@@ -631,9 +639,12 @@ function astar(G, s, t, mode, rules = {}) {
   const tl = G.lat[t], tn = G.lon[t];
   const h = v => dist(G.lat[v], G.lon[v], tl, tn);
   // "fastest" (our guess at Google's choice) uses each road's own speed; other modes use road-type weights.
-  const ecost = mode === 'fastest'
+  const base = mode === 'fastest'
     ? e => { const w = G.ways[G.eWay[e]]; return G.eLen[e] * (w.fw ?? (w.fw = 90 / roadSpeed(w))); }
     : e => G.eLen[e] * (W[G.ways[G.eWay[e]].cls] || 2);
+  // Avoid tolls: rules.tollIds is the set of OpenStreetMap ids of toll roads.
+  const tolls = rules.avoidTolls && rules.tollIds;
+  const ecost = tolls ? e => base(e) * (tolls.has(G.ways[G.eWay[e]].osm) ? TOLL_FACTOR : 1) : base;
   const heap = new Heap();
   for (const e of G.out[s]) { const c = ecost(e); if (c < g[e]) { g[e] = c; heap.push(c + h(G.eTo[e]), e); } }
   let goal = -1;
@@ -905,9 +916,10 @@ const navPayload = (reroute = false) => ({ type: 'navStart', reroute, voice: $('
   cams: $('rCamWarn').checked ? (route.cams || []).map(c => [c.along, c.t === 'P' ? 1 : 0]) : [] });
 
 const MODE_HINTS = {
-  shortest: 'Shortest: fewest kilometres, whatever the road.',
-  prefer: 'Back streets: takes back streets unless the main road saves a lot of distance.',
-  strict: 'Quietest: back streets everywhere possible. Main roads only where there is no other way, like creek bridges.'
+  fastest: 'Fastest: quickest by speed limits, with your rules. If a calmer route is less than a minute slower, it takes that one.',
+  shortest: 'Shortest: fewest kilometres, with your rules.',
+  prefer: 'Balanced: prefers side streets, but uses main roads when they save real time.',
+  strict: 'Backstreets: side streets everywhere possible. Main roads only where there is no other way, like creek bridges.'
 };
 
 // ---------- Icons for directions (drawn in SVG, rotated or mirrored per turn) ----------
@@ -957,7 +969,7 @@ function setPoint(which, pt) {
 
 // ---------- Saved settings (this browser only) ----------
 function save() {
-  try { localStorage.setItem('bsnav-v1', JSON.stringify({ fromPt, toPt, from: $('from').value, to: $('to').value, mode: currentMode(), rules: currentRules(), voice: $('voice').checked, cams: $('rCams').checked, camWarn: $('rCamWarn').checked })); } catch (e) {}
+  try { localStorage.setItem('bsnav-v1', JSON.stringify({ fromPt, toPt, from: $('from').value, to: $('to').value, mode: currentMode(), rules: currentRules(), tolls: $('rTolls').checked, shortest: $('rShortest').checked, voice: $('voice').checked, cams: $('rCams').checked, camWarn: $('rCamWarn').checked })); } catch (e) {}
 }
 function load() {
   try {
@@ -966,6 +978,8 @@ function load() {
     $('from').value = s.from || ''; $('to').value = s.to || '';
     if (s.fromPt) setPoint('from', s.fromPt);
     if (s.toPt) setPoint('to', s.toPt);
+    if ('tolls' in s) $('rTolls').checked = !!s.tolls;
+    if (s.shortest) { $('rShortest').checked = true; setFirstMode(); }
     const r = document.querySelector(`input[name=mode][value="${s.mode}"]`);
     if (r) r.checked = true;
     if (s.rules) for (const [k, id] of Object.entries(RULE_BOXES)) if (k in s.rules) $(id).checked = !!s.rules[k];
@@ -974,9 +988,50 @@ function load() {
     if ('camWarn' in s) $('rCamWarn').checked = !!s.camWarn;
   } catch (e) {}
 }
-const currentMode = () => (document.querySelector('input[name=mode]:checked') || {}).value || 'strict';
+const currentMode = () => (document.querySelector('input[name=mode]:checked') || {}).value || 'fastest';
+// The first button is Fastest, or Shortest if that's switched on in Settings.
+function setFirstMode() {
+  const sh = $('rShortest').checked;
+  $('mode1').value = sh ? 'shortest' : 'fastest';
+  $('mode1Name').textContent = sh ? 'Shortest' : 'Fastest';
+  $('mode1').nextElementSibling.querySelector('small').id = 't-' + $('mode1').value;
+}
 const RULE_BOXES = { noUnprotectedRight: 'rRight', noUnsignalCross: 'rCross', fewerTurns: 'rTurns' };
 const currentRules = () => Object.fromEntries(Object.entries(RULE_BOXES).map(([k, id]) => [k, $(id).checked]));
+
+// ---------- Toll roads (CityLink, EastLink, West Gate Tunnel...) ----------
+// One small OpenStreetMap query lists the ids of every toll road within 100 km of the GPO.
+// Kept on this device and refreshed monthly, so the saved street data doesn't need re-downloading.
+let tollIds = null, tollLoading = null;
+function tollText() {
+  try { const t = JSON.parse(localStorage.getItem('bsnav-tolls') || 'null');
+    $('tollInfo').textContent = t ? `Toll roads: ${t.ids.length} toll-road sections known (updated ${new Date(t.at).toLocaleDateString('en-AU')}).` : 'Toll roads: list not downloaded yet.';
+  } catch (e) {}
+}
+function loadTolls(force) {
+  if (tollLoading) return tollLoading;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('bsnav-tolls') || 'null'); } catch (e) {}
+  if (saved) tollIds = new Set(saved.ids);
+  if (saved && !force && Date.now() - saved.at < 30 * 864e5) { tollText(); return Promise.resolve(tollIds); }
+  const q = `[out:json][timeout:90];way["highway"]["toll"="yes"](${(GPO.lat - .91).toFixed(3)},${(GPO.lon - 1.14).toFixed(3)},${(GPO.lat + .91).toFixed(3)},${(GPO.lon + 1.14).toFixed(3)});out ids;`;
+  tollLoading = (async () => {
+    for (const url of [OVERPASS[0], OVERPASS[1], OVERPASS[0]]) {
+      try {
+        const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        if (!r.ok) continue;
+        const ids = (await r.json()).elements.map(e => e.id);
+        if (!ids.length) continue;
+        tollIds = new Set(ids);
+        try { localStorage.setItem('bsnav-tolls', JSON.stringify({ at: Date.now(), ids })); } catch (e) {}
+        break;
+      } catch (e) {}
+    }
+    tollLoading = null; tollText();
+    return tollIds;
+  })();
+  return tollLoading;
+}
 
 // ---------- Address search (Photon, free OpenStreetMap geocoder) ----------
 async function geocode(q) {
@@ -1341,18 +1396,44 @@ async function getGraph(a, b) {
   return graph;
 }
 
-async function computeRoute(a, b, mode) {
+// Plans all three route styles at once so each button can show its time; switching
+// between them is then instant. Rerouting while driving plans just the one in use.
+let altCache = null, graphSeq = 0;
+async function computeRoute(a, b, mode, { all = true } = {}) {
   await getGraph(a, b);
-  setStatus('Finding the best route…'); await tick();
+  if ($('rTolls').checked && !tollIds) {
+    setStatus('Getting the list of toll roads (first time only)…');
+    await Promise.race([loadTolls(), new Promise(r => setTimeout(r, 25000))]);
+  }
   const s = nearestNode(graph, a.lat, a.lon), t = nearestNode(graph, b.lat, b.lon);
   if (s < 0 || t < 0) throw new Error('No roads found near those points.');
   if (s === t) throw new Error('Start and destination are on the same spot.');
-  const res = astar(graph, s, t, mode, currentRules());
-  if (!res) throw new Error('No drivable route found between those points.');
-  const route = buildRoute(graph, res);
-  const wp = optimiseWaypoints(graph, res, route);
-  route.waypoints = wp.idx.map(i => [graph.lat[res.path[i]], graph.lon[res.path[i]]]);
-  route.coverage = wp.coverage;
+  const rules = { ...currentRules(), avoidTolls: $('rTolls').checked, tollIds };
+  graph.seq ??= ++graphSeq;
+  const key = [graph.seq, s, t, JSON.stringify(currentRules()), rules.avoidTolls, tollIds?.size, $('mode1').value].join('|');
+  if (!all) altCache = null;
+  if (altCache?.key !== key) {
+    setStatus('Finding routes…'); await tick();
+    const modes = all ? [$('mode1').value, 'prefer', 'strict'] : [mode];
+    const alts = {};
+    for (const m of modes) {
+      const res = astar(graph, s, t, m, rules);
+      if (res) alts[m] = { res, route: buildRoute(graph, res) };
+    }
+    // Time first, calm as the tie-break: if Balanced is within a minute of Fastest, Fastest uses it.
+    if (alts.fastest && alts.prefer && alts.prefer.route.secs <= alts.fastest.route.secs + 60) alts.fastest = alts.prefer;
+    altCache = { key, alts };
+    if (all) for (const m of ['fastest', 'shortest', 'prefer', 'strict']) { const el = $('t-' + m); if (el) el.textContent = alts[m] ? fmtTime(alts[m].route.secs) : ''; }
+  }
+  const pick = altCache.alts[mode];
+  if (!pick) throw new Error('No drivable route found between those points.');
+  const { res, route } = pick;
+  route.tolls = rules.avoidTolls && tollIds ? res.wayOf.some((w, k) => k && tollIds.has(graph.ways[w].osm)) : false;
+  if (!route.waypoints) {
+    const wp = optimiseWaypoints(graph, res, route);
+    route.waypoints = wp.idx.map(i => [graph.lat[res.path[i]], graph.lon[res.path[i]]]);
+    route.coverage = wp.coverage;
+  }
   route.cams = camerasOnRoute(route);
   return route;
 }
@@ -1421,6 +1502,7 @@ function renderRoute(r) {
   const T = r.turns, tags = [];
   tags.push([T.rightOnto === 0 ? 'good' : 'warn', T.rightOnto === 0 ? 'No right turns onto main roads without lights' : `${T.rightOnto} right turn${T.rightOnto > 1 ? 's' : ''} onto main roads without lights`]);
   if (T.crossMain) tags.push(['warn', `${T.crossMain} main-road crossing${T.crossMain > 1 ? 's' : ''} without lights`]);
+  if (r.tolls) tags.push(['warn', 'Uses a toll road (no sensible way around)']);
   if (r.cams?.length) tags.push(['cam', `${r.cams.length} speed camera${r.cams.length > 1 ? 's' : ''} on route`]);
   $('sTurns').innerHTML = '';
   for (const [k, txt] of tags) $('sTurns').append(Object.assign(document.createElement('span'), { className: `tag ${k}`, textContent: txt }));
@@ -1687,7 +1769,7 @@ async function reroute(la, lo) {
   banner('', 'Rerouting…');
   if (!nav.native && $('voice').checked && 'speechSynthesis' in window) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance('Rerouting'), { lang: 'en-AU' }));
   try {
-    route = await computeRoute({ lat: la, lon: lo }, toPt, currentMode());
+    route = await computeRoute({ lat: la, lon: lo }, toPt, currentMode(), { all: false });
     drawRoute(route, false); renderRoute(route); D3.setRoute(route, 0);
     if (nav) { nav.spoken.clear(); nav.off = 0; if (nav.native) toNative(navPayload(true)); }
     setStatus('Rerouted', 'ok');
@@ -1817,12 +1899,22 @@ setupSearch('from'); setupSearch('to');
 showDataInfo();
 load();
 $('modeHint').textContent = MODE_HINTS[currentMode()];
+if ($('rTolls').checked) loadTolls(); else tollText();
+$('rTolls').addEventListener('change', () => { altCache = null; save(); if ($('rTolls').checked) loadTolls(); if (route && toPt && !nav) $('routeForm').requestSubmit(); });
+$('rShortest').addEventListener('change', () => {
+  const wasFirst = $('mode1').checked;
+  setFirstMode(); altCache = null;
+  if (wasFirst) $('mode1').checked = true;
+  $('modeHint').textContent = MODE_HINTS[currentMode()];
+  save();
+  if (route && toPt && !nav) $('routeForm').requestSubmit();
+});
 }
 </script>
 <script>
 // Self-update: if the site has a newer version than this (possibly cached) copy, reload once.
 (() => {
-  const BUILD = 'build-20261211233651';
+  const BUILD = 'build-20261211234209';
   if (location.protocol !== 'https:') return;
   const check = () => fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' })
     .then(r => r.ok ? r.text() : '').then(h => {
